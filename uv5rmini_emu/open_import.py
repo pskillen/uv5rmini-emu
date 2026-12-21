@@ -43,7 +43,7 @@ process.stdout.write(app);
 def _module(tools):
     location = tools or os.getenv("UV5RMINI_OPEN_TOOLS")
     if not location:
-        raise ValueError("this Open update needs --open-tools /path/to/ufw.js or the matching raw firmware.bin")
+        raise ValueError("this update needs --open-tools /path/to/ufw.js or a matching raw application")
     path = Path(location)
     if path.is_dir():
         path = path / "web/lib/ufw.js"
@@ -71,14 +71,19 @@ def read(path, tools=None):
             raise ValueError("expected a tested Open v1.0.22 build, check the build options and SHA-256")
         raise ValueError("expected a tested Open v1.0.22 file, unsupported or damaged input. "
                          "Check the original firmware.bin or .ufw against the README")
+    return _read_verified_app(data, tools, APP_SIZE, pin[1])
+
+
+def _read_verified_app(data, tools, size, expected):
+    """Read an already authenticated update and verify its pinned application."""
     module = _module(tools)
     try:
         result = subprocess.run(
-            ["node", "--input-type=module", "-e", _BRIDGE, str(len(module)), str(APP_SIZE)],
+            ["node", "--input-type=module", "-e", _BRIDGE, str(len(module)), str(size)],
             input=module + data, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
             timeout=10, env={"PATH": os.environ.get("PATH", os.defpath)})
     except (OSError, subprocess.TimeoutExpired) as error:
-        raise ValueError("cannot run the Open reader, check Node.js or use the matching firmware.bin") from error
-    if result.returncode or len(result.stdout) != APP_SIZE or sha256(result.stdout).hexdigest() != pin[1]:
-        raise ValueError("Open reader failed validation, check Node.js and the original firmware.bin")
+        raise ValueError("cannot run the Open reader, check Node.js or use a matching raw application") from error
+    if result.returncode or len(result.stdout) != size or sha256(result.stdout).hexdigest() != expected:
+        raise ValueError("Open reader failed validation, check Node.js and the original update")
     return result.stdout
