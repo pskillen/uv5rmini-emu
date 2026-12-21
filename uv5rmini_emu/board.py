@@ -257,27 +257,46 @@ class CalcShelf(OpenSettings):
 
     def __init__(self):
         super().__init__()
-        self.prepare(None, 4192)
+        self._expected = []
 
-    def prepare(self, old, size):
-        if (self.writes or self.denied or old not in (None, 0x101000, 0x105000)
-                or size not in (None, 4192, 4172) or (old is None and size is None)):
-            raise ValueError("invalid CALC transaction")
+    def prepare(self, current, name, target):
+        from . import calc
+
+        old = current.get(name)
+        if (self.writes or self.denied or (not old and not target)
+                or (target and (target not in calc.RELEASES or target.name != name))):
+            raise ValueError("invalid app transaction")
+        occupied = set()
+        for key, (release, address) in current.items():
+            end = address + release.sectors * 4096
+            if (release not in calc.RELEASES or key != release.name or address < 0x101000
+                    or address % 4096 or end > calc.SHELF_END):
+                raise ValueError("invalid previous allocation")
+            occupied.update(range(address, end, 4096))
         self._expected = []
         self.destination = None
-        if size:
-            # The guest allocates a replacement before retiring the old copy.
-            base = self.destination = 0x105000 if old == 0x101000 else 0x101000
+        if target:
+            size = target.size
+            # The guest uses first fit before retiring the old copy.
+            count = target.sectors
+            for base in range(0x101000, calc.SHELF_END - count * 4096 + 1, 4096):
+                sectors = range(base, base + count * 4096, 4096)
+                if occupied.isdisjoint(sectors):
+                    break
+            else:
+                raise ValueError("no room in the verified app area")
+            self.destination = base
             if self.data[0x100000] == 255:
                 self._expected.append((2, 0x100000, 16))
-            for i in range(4):
-                self._expected.append((0x20, base + 4096 * i, 0))
+            for address in sectors:
+                self._expected.append((0x20, address, 0))
             for offset in range(0, size, 256):
                 self._expected.append((2, base + 256 + offset, min(256, size - offset)))
             self._expected.append((2, base, 44))
         if old:
-            for i in (2, 3, 0):  # Two data sectors followed by the shelf header.
-                self._expected.append((0x20, old + 4096 * i, 0))
+            release, address = old
+            for i in (*range(2, release.sectors), 0):
+                self._expected.append((0x20, address + 4096 * i, 0))
 
     def config(self):
         return super().config(), tuple(self._expected)
@@ -366,7 +385,7 @@ def boot_harness(app, log=None, steps_per_count=1, int_flash=None, ext_flash=Non
     nor = ReadOnlyNor if raw else models.SpiNor
     if calc_run:
         from .calc_slot import Slot
-        h.int_flash = Slot(app, h.core)
+        h.int_flash = Slot(app, h.core, ("CALC",) if calc_run is True else calc_run)
     else:
         h.int_flash = nor(bytearray(int_flash) if int_flash is not None else erased(INT_FLASH_SIZE), INT_JEDEC)
     if open_mini:

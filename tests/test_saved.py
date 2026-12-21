@@ -213,7 +213,7 @@ class Saved(TestCase):
         with self.assertRaisesRegex(ValueError, "mismatch"):
             with self.opened("other"):
                 self.fail()
-        with patch.object(saved, "OPEN_SCHEMA", b"MINI-NOR-4\0"), self.assertRaisesRegex(ValueError, "mismatch"):
+        with patch.object(saved, "OPEN_SCHEMA", b"MINI-NOR-5\0"), self.assertRaisesRegex(ValueError, "mismatch"):
             with self.opened():
                 self.fail()
 
@@ -243,7 +243,7 @@ class Saved(TestCase):
         with self.opened(restore=True) as store:
             store.commit(*store.flash)
         self.assert_pair(1, 2)
-        self.assertTrue(path.read_bytes().startswith(b"MINI-NOR-3\0"))
+        self.assertTrue(path.read_bytes().startswith(b"MINI-NOR-4\0"))
 
     def test_legacy_recovery(self):
         path = self.legacy()
@@ -301,7 +301,7 @@ class Saved(TestCase):
         module.write_bytes(b"demo")
         argv = ["calc", "firmware.bin", str(module), "--radio", "home"]
         with patch("sys.argv", argv), patch("sys.stderr"), patch.object(calc.open_import, "read", return_value=self.app), \
-                patch.object(calc, "validate"), patch.object(calc, "_manage", side_effect=RuntimeError("failed")), \
+                patch.object(calc, "validate", return_value=calc.RELEASES[0]), patch.object(calc, "_manage", side_effect=RuntimeError("failed")), \
                 self.assertRaises(SystemExit):
             calc.main()
         self.assertEqual(path.read_bytes(), before)
@@ -337,11 +337,32 @@ class Saved(TestCase):
             store.commit(*store.flash)
         self.assert_pair(1, 2)
         large = path.read_bytes()
-        self.assertTrue(large.startswith(b"MINI-NOR-3\0"))
-        for data in (pair[:-1], large[:len(pair)], large[:-1]):
+        self.assertTrue(large.startswith(b"MINI-NOR-4\0"))
+        for data in (pair[:-1], large[:len(large) // 2], large[:-1]):
             path.write_bytes(data)
             with self.assertRaises(ValueError):
                 with self.opened():
                     self.fail()
             with self.opened(restore=True) as store:
-                self.assertEqual(calc.has_calc(store.flash[1]), data.startswith(b"MINI-NOR-3\0"))
+                self.assertEqual(calc.has_calc(store.flash[1]), data.startswith(b"MINI-NOR-4\0"))
+
+    def test_replacement_pair_migration(self):
+        path = self.legacy()
+        old = path.read_bytes()
+        _, first = fixture(self)
+        _, second = fixture(self, 1, True)
+
+        def record(start, shelf):
+            body = b"MINI-NOR-3\0" + old[start + 11:start + 8017] + shelf[:0x9000]
+            return body + sha256(body).digest()
+
+        pair = record(0, first) + record(8049, second)
+        path.write_bytes(pair)
+        with self.opened() as store:
+            self.assertEqual(calc.inventory(store.flash[1]), (calc.RELEASES[1], 0x105000))
+        with self.opened(restore=True) as store:
+            self.assertEqual(calc.inventory(store.flash[1]), (calc.RELEASES[0], 0x101000))
+            store.commit(*store.flash)
+        self.assert_pair(1, 2)
+        with self.opened(restore=True) as store:
+            self.assertEqual(calc.inventory(store.flash[1]), (calc.RELEASES[1], 0x105000))

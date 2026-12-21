@@ -13,7 +13,8 @@ from . import board, calc, calc_slot, demo_spi, layouts, mm9pdy, radio
 # Change the schema whenever the persisted ranges or their meanings change.
 SCHEMA = b"MINI-NOR-1\0"
 SINGLE = b"MINI-NOR-2\0"
-OPEN_SCHEMA = b"MINI-NOR-3\0"
+REPLACEMENT = b"MINI-NOR-3\0"
+OPEN_SCHEMA = b"MINI-NOR-4\0"
 DIR = os.O_DIRECTORY | os.O_NOFOLLOW | os.O_RDONLY
 
 
@@ -95,7 +96,8 @@ class _Store:
         self._size = len(self._header) + sum(hi - lo for _, lo, hi in self._ranges) + 32
         self._schemas = {self._size: OPEN_SCHEMA if self._open else SCHEMA}
         if self._open:
-            self._schemas[self._size - 0x4000] = SINGLE
+            self._schemas[self._size - 0x3000] = REPLACEMENT
+            self._schemas[self._size - 0x7000] = SINGLE
             self._schemas[self._size - len(calc.EMPTY)] = SCHEMA
         self._fd = None
 
@@ -111,7 +113,10 @@ class _Store:
         if self._open:
             try:
                 image = record[-32 - len(calc.EMPTY):-32]
-                active = calc.installed(image)
+                entries = calc.records(image)
+                active = entries.get("CALC")
+                if size != self._size and ("ANTENNA" in entries or (active and active[1] not in (0x101000, 0x105000))):
+                    return None
                 if self._schemas[size] == SINGLE and image != calc.EMPTY and (
                         not active or active[0].version != 0x100):
                     return None
@@ -160,8 +165,8 @@ class _Store:
     def commit_board(self, h):
         internal = h.int_flash.data
         if isinstance(h.int_flash, calc_slot.Slot):
-            if not self._open or not calc.has_calc(h.ext_flash.data):
-                raise ValueError("unexpected CALC cache")
+            if not self._open or not calc.apps(h.ext_flash.data):
+                raise ValueError("unexpected app cache")
             h.int_flash.check_close()
             # Rebuild the executable cache through the guest on the next launch.
             internal = self._factory[0]
@@ -171,7 +176,7 @@ class _Store:
         if self._fd is None:
             raise ValueError("radio is closed")
         if self._open:
-            calc.installed(external[calc.SHELF_START:calc.SHELF_END])
+            calc.records(external[calc.SHELF_START:calc.SHELF_END])
         flash = [bytearray(internal), bytearray(external)]
         data = bytearray(self._header)
         for chip, lo, hi in self._ranges:

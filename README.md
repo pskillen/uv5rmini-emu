@@ -67,8 +67,8 @@ Restoring a backup makes the displaced healthy save the next backup.
 If the current record is damaged, recovery keeps the good backup.
 Checksums detect damage but do not authenticate files from other people.
 The emulator never stores your firmware file there. Simulated settings
-can contain personal information. A radio with CALC installed also
-contains a local copy of the app in its simulated external flash.
+can contain personal information. A radio with apps installed also
+contains local copies of the apps in its simulated external flash.
 
 Without `--radio`, closing the panel discards all changes. Automated
 `--check` and experimental sessions always use disposable storage.
@@ -146,7 +146,22 @@ Missing calibration can cause a warning or empty battery indicator.
 Boot and basic navigation were tested. App installation, firmware updates,
 RF, Bluetooth and audio operation are outside this check.
 
-### Run CALC on an Open radio
+### Browse Open apps
+
+Use a local [UV-5R-Mini-Apps checkout](https://github.com/MegaTheLEGEND/UV-5R-Mini-Apps)
+at either revision in the table below. The catalogue checks the complete
+set of manifests and shows the title, version and compatibility with
+Open v1.0.22. It reads only local metadata and never runs build scripts.
+
+```sh
+python3 -m uv5rmini_emu.catalogue /path/to/UV-5R-Mini-Apps
+```
+
+Only entries with a verified build hash can be installed. Supply the local
+binary separately. Its exact contents are checked again at installation.
+Other rows are unverified, including ANTENNA 1.2.
+
+### Run CALC and ANTENNA on an Open radio
 
 This developer tool exercises the Open updater over a simulated cable.
 It presses MENU on the virtual keypad, checks the guest's
@@ -155,11 +170,12 @@ It takes no action on a physical radio. Add `--radio Home` to keep the
 app or omit it for a temporary check. Use `--play` to open CALC directly.
 
 Use your own trusted local builds. The tool accepts the exact Open
-firmware above and two builds of CALC. For each version put the matching
+firmware above and the following three builds. For each version put the matching
 UV-5R-Mini-Apps checkout beside the [Open v1.0.22 checkout](https://github.com/MegaTheLEGEND/Open-UV5R-Mini/tree/v1.0.22).
 
 | App source | Size | Module SHA-256 |
 | --- | ---: | --- |
+| [ANTENNA 1.1](https://github.com/MegaTheLEGEND/UV-5R-Mini-Apps/tree/912cbe36f40be09b1903bbbac4547855cfdd4ad5/antenna) | 1,212 | `2d836dcc91b292707260ec253f6413aa3f8820c723302054a05debb3a44806d0` |
 | [CALC 1.0](https://github.com/MegaTheLEGEND/UV-5R-Mini-Apps/tree/912cbe36f40be09b1903bbbac4547855cfdd4ad5/calc) | 4,192 | `64e73728b0bd25065261f754910f5a477011db7e9ed1e24dff68bb912bd47406` |
 | [CALC 1.1](https://github.com/MegaTheLEGEND/UV-5R-Mini-Apps/tree/3305de9a0d5ea50d5c16d84e3bc2379c32700c77/calc) | 4,172 | `8e10520e73590de8e86cefdc3e878fcb0cc7f8d84db649b9312fdff4a2cb2c79` |
 
@@ -200,8 +216,22 @@ Omit both flags to stop after the inventory check.
 You can also open the regular panel with
 `python3 -m uv5rmini_emu.viewer --open /path/to/firmware.bin --radio Home`
 and choose **Menu → Apps → CALC**. A different radio name starts
-independently. Factory reset removes CALC and settings together.
+independently. Factory reset removes both apps and settings together.
 Restore previous recovers the last changed generation.
+
+For ANTENNA 1.1, use the same local build instructions with
+`buildExtra('antenna')` and `antenna.bin`. Both apps can share one radio.
+These commands install ANTENNA, reopen it and finally remove just that app.
+
+```sh
+python3 -m uv5rmini_emu.calc firmware.bin antenna.bin --radio Home --app antenna
+python3 -m uv5rmini_emu.calc firmware.bin --radio Home --app antenna --play
+python3 -m uv5rmini_emu.calc firmware.bin --radio Home --app antenna --remove
+```
+
+The ANTENNA launch check enters **145500** and checks the guest display
+at 145.500 MHz before rebooting. The panel reopens at the saved VFO
+frequency. Use **Exit** to return to the app list.
 
 ### Update or remove CALC
 
@@ -224,19 +254,18 @@ A failed operation leaves the previous save in place. Removal can leave
 inactive app fragments in virtual flash and a complete copy in the backup.
 Use the original install command to reinstall either version.
 
-Earlier Open saves keep their settings and any installed CALC 1.0.
+Earlier Open saves keep their settings and either installed CALC version.
 The next changed save upgrades the format and keeps the displaced
 state as the backup. Older emulator versions cannot open the upgraded
 file. The emulator checks every shelf allocation and accepts at most
-one live CALC. It saves
-no internal execution cache. Each new session lets the guest rebuild
-that cache in two free internal sectors when CALC first opens.
+one CALC and one ANTENNA. Each session lets the guest rebuild its
+temporary execution cache in up to three free internal sectors.
 
 Only the guest updater creates external allocations. The emulator runs the verified Open
 application's own storage routine in a separate CPU to model how the
 stored bytes correspond to executable memory. Completed writes update
 that memory immediately. It does not simulate cache delay. The launch
-check locks the cache after its second restart. Other apps and firmware
+check reuses the first allocation on reboot and checks for extra writes. Other apps and firmware
 updates remain unsupported.
 The upstream app, compiler and SDK remain under their respective terms
 and are not included here.

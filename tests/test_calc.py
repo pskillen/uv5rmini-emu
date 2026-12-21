@@ -16,16 +16,16 @@ def fixture(case, index=0, second=False):
     old = releases[index]
     module = bytearray(old.size)
     pack_into("<4sHHII", module, 0, b"MOD1", 1, 210, 0x1E42040, old.size)
-    pack_into("<B3xH2xH", module, 32, 30, 3, old.version)
-    release = calc.Release(old.version, old.size, crc32(module), sha256(module).hexdigest())
+    pack_into("<B3xH2xH", module, 32, old.ident, 3, old.version)
+    release = calc.Release(old.version, old.size, crc32(module), sha256(module).hexdigest(), old.name, old.ident)
     releases[index] = release
     case.enterContext(patch.object(calc, "RELEASES", tuple(releases)))
     image = bytearray(calc.EMPTY)
     image[:16] = bytes(16)
     case.enterContext(patch.object(calc, "MARKER", sha256(image[:4096]).hexdigest()))
     a = 0x5000 if second else 0x1000
-    pack_into("<4sIIBBBBHHHH16s", image, a, b"XAP1", release.size, release.crc, 30, 12, 4, 0,
-              release.version, 3, 1, 210, b"CALC")
+    pack_into("<4sIIBBBBHHHH16s", image, a, b"XAP1", release.size, release.crc, old.ident, 12, old.sectors, 0,
+              release.version, 3, 1, 210, old.name.encode())
     pack_into("<I", image, a + 40, crc32(image[a:a+40]))
     image[a+256:a+256+len(module)] = module
     return bytes(module), bytes(image)
@@ -33,7 +33,7 @@ def fixture(case, index=0, second=False):
 
 class Calc(TestCase):
     def test_identity(self):
-        for index in (0, 1):
+        for index in (0, 1, 2):
             module, image = fixture(self, index)
             self.assertEqual(calc.validate(module), calc.RELEASES[index])
             for offset in (0, 4, 6, 8, 12, 32, 36, 40, -1):
@@ -71,7 +71,7 @@ class Calc(TestCase):
 
     def test_erase_and_update_order(self):
         chip = board.CalcShelf()
-        chip.prepare(0x105000, None)
+        chip.prepare({"CALC": (calc.RELEASES[0], 0x105000)}, "CALC", None)
         for address in (0x107000, 0x108000, 0x105000):
             write(chip, address, b"", 0x20)
         self.assertTrue(chip.finished())
@@ -80,13 +80,38 @@ class Calc(TestCase):
         for address in (0x101000, 0x109000, 0x305000, 0x105001):
             chip = board.CalcShelf()
             chip.data[calc.SHELF_START] = 0
-            chip.prepare(0x101000, 4172)
+            chip.prepare({"CALC": (calc.RELEASES[0], 0x101000)}, "CALC", calc.RELEASES[1])
             write(chip, address, b"", 0x20)
             self.assertTrue(chip.denied)
             self.assertFalse(chip.writes)
-        for address, size in ((0x102000, None), (0x101000, 4096), (None, None)):
+        for address in (0x100000, 0x101001, 0x109000, 0x305000):
             with self.assertRaises(ValueError):
-                board.CalcShelf().prepare(address, size)
+                board.CalcShelf().prepare({"CALC": (calc.RELEASES[0], address)}, "CALC", None)
+
+    def test_two_apps(self):
+        _, first = fixture(self)
+        module, second = fixture(self, 2, True)
+        pair = first[:0x5000] + second[0x5000:]
+        entries = calc.records(pair)
+        self.assertEqual(entries, {"CALC": (calc.RELEASES[0], 0x101000),
+                                   "ANTENNA": (calc.RELEASES[2], 0x105000)})
+        with self.assertRaisesRegex(ValueError, "matching"):
+            calc.check(b"", module)
+        for offset in (0x5000, 0x5010, 0x5100, 0x5600, 0xbfff):
+            altered = bytearray(pair)
+            altered[offset] ^= 1
+            with self.assertRaises(ValueError):
+                calc.records(altered)
+        chip = board.CalcShelf()
+        chip.prepare(entries, "CALC", calc.RELEASES[1])
+        self.assertEqual(chip.destination, 0x108000)
+        entries["ANTENNA"] = calc.RELEASES[2], 0x106000
+        with self.assertRaisesRegex(ValueError, "no room"):
+            chip.prepare(entries, "CALC", calc.RELEASES[1])
+        chip.prepare(entries, "ANTENNA", None)
+        write(chip, 0x107000, b"", 0x20)
+        self.assertTrue(chip.denied)
+        self.assertFalse(chip.writes)
 
     def test_no_consent(self):
         h = SimpleNamespace(ext_flash=board.CalcShelf())
@@ -94,7 +119,7 @@ class Calc(TestCase):
                 patch.object(calc, "_inventory"), patch.object(calc, "_press"), \
                 patch.object(calc, "_send", side_effect=[[], [b"@up no"]]) as send:
             with self.assertRaisesRegex(RuntimeError, "approve"):
-                calc._manage(b"", None, None, (calc.RELEASES[0], 0x101000))
+                calc._manage(b"", None, None, {"CALC": (calc.RELEASES[0], 0x101000)}, "CALC", None)
         self.assertEqual(send.call_count, 2)
         self.assertFalse(h.ext_flash.writes)
 
@@ -111,6 +136,7 @@ class Calc(TestCase):
 
     def test_first_allocation(self):
         chip = board.CalcShelf()
+        chip.prepare({}, "CALC", calc.RELEASES[0])
         write(chip, 0x100000, bytes(16))
         for addr in range(0x101000, 0x105000, 4096):
             chip.data[addr] = 0
@@ -135,6 +161,7 @@ class Calc(TestCase):
         ):
             with self.subTest(op=op, addr=addr, size=size):
                 chip = board.CalcShelf()
+                chip.prepare({}, "CALC", calc.RELEASES[0])
                 chip.data[0x101000] = 0
                 before = bytes(chip.data)
                 write(chip, addr, bytes(size), op)
@@ -158,9 +185,9 @@ class Calc(TestCase):
         lines = [b"@sys kind=01 layout=03 api=000100D2 sum=0", b"@shelf run=01E42000 len=004000 free=FB of=FF max=40"]
         for entries in ([], [calc.RELEASES[0].entry, calc.RELEASES[0].entry], [calc.RELEASES[0].entry.replace(b"B88C36D2", b"00000000")]):
             with patch.object(calc, "_send", return_value=lines + entries), self.assertRaises(RuntimeError):
-                calc._inventory(None, calc.RELEASES[0])
+                calc._inventory(None, [calc.RELEASES[0]])
         with patch.object(calc, "_send", return_value=lines + [calc.RELEASES[0].entry]):
-            calc._inventory(None, calc.RELEASES[0])
+            calc._inventory(None, [calc.RELEASES[0]])
         full = [lines[0], lines[1].replace(b"free=FB", b"free=00")]
         with patch.object(calc, "_send", return_value=full), self.assertRaises(RuntimeError):
-            calc._inventory(None, None)
+            calc._inventory(None, [])

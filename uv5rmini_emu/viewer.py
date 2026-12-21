@@ -213,7 +213,7 @@ class OpenSession(RawSession):
         super().__init__(data, skin)
 
     def _boot(self):
-        has_app = self._flash is not None and calc.has_calc(self._flash[1])
+        has_app = self._flash is not None and tuple(calc.apps(self._flash[1]))
         self.h = board.boot_harness(self.data, open_mini=True, calc_run=has_app)
         if self._flash is not None:
             if not has_app:
@@ -224,7 +224,7 @@ class OpenSession(RawSession):
 
     def _unexpected_internal(self, chip):
         if isinstance(chip, calc_slot.Slot):
-            return tuple(chip.writes) != calc_slot.WRITES[:len(chip.writes)]
+            return not chip.permits()
         return super()._unexpected_internal(chip)
 
     def _unexpected_writes(self, chip):

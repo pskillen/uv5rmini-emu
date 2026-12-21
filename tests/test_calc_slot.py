@@ -119,3 +119,31 @@ class RunSlot(TestCase):
         write(chip, calc_slot.START, b"", 0x20)
         with self.assertRaises(ValueError):
             chip.check_close()
+
+    def test_both_orders_and_cache_boundary(self):
+        names = ("ANTENNA", "CALC")
+
+        def boot():
+            return board.boot_harness(self.app, open_mini=True, calc_run=names).int_flash
+
+        def program(chip, plan):
+            for op, a, b in plan:
+                write(chip, a, b"" if op == 0x20 else bytes(b - a), op)
+            chip.check_close()
+
+        for first, second in (names, names[::-1]):
+            chip = boot()
+            program(chip, calc_slot.allocation(first, 0x3e000))
+            restored = boot()
+            restored.restore_cache(chip)
+            base = 0x3f000 if first == "ANTENNA" else 0x40000
+            program(restored, calc_slot.allocation(second, base))
+            self.assertEqual(len(chip.writes) + len(restored.writes), 27)
+            self.assertFalse(restored.denied)
+            write(restored, 0x41000, b"", 0x20)
+            self.assertTrue(restored.denied)
+        with self.assertRaises(ValueError):
+            self.boot().int_flash.restore_cache(chip)
+        for invalid in (("OTHER",), ("CALC", "CALC")):
+            with self.assertRaises(ValueError):
+                board.boot_harness(self.app, open_mini=True, calc_run=invalid)
