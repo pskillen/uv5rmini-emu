@@ -99,6 +99,40 @@ Missing calibration can cause a warning or empty battery indicator.
 Boot and basic navigation were tested. App installation, firmware updates,
 RF, Bluetooth and audio operation are outside this check.
 
+### Import an Open update file
+
+If you have both files, use **firmware.bin** directly. It needs no extra
+tools. The [upstream builder](https://megathelegend.github.io/Open-UV5R-Mini/flash.html)
+offers **Download firmware.bin**. Check the hashes above before expecting
+a browser build to match.
+
+If you only have an Open `.ufw`, the viewer can read three specific
+exports of the builds above. The variant in this table is the stock base
+used to package the update. The two NRFB files run the same application.
+
+| Base | File size | SHA-256 of complete update |
+| --- | ---: | --- |
+| NRF v0.27 | 520704 | `8920993bb3cbe32088deaeeae21ae7f41e3fb3fec3efca8bcc3c61e564976a91` |
+| NRFB v0.04 | 520192 | `3511c66efefce948c59a66a110acc0ccee14ebe18ddae8823dc0922407314636` |
+| NRFB v0.05 | 520704 | `1d366340ec09f209e49306ecb4be0bf09b85c9dfab4c2be89ef1e77a3aa11ab5` |
+
+1. Install Node.js (tested with version 24).
+2. Save [the exact ufw.js reader](https://raw.githubusercontent.com/MegaTheLEGEND/Open-UV5R-Mini/2543288c7a38339007d0e5b437038674621550f3/web/lib/ufw.js)
+   from [Open UV-5R Mini](https://github.com/MegaTheLEGEND/Open-UV5R-Mini).
+   This optional local tool has its own [licence](https://github.com/MegaTheLEGEND/Open-UV5R-Mini/blob/2543288c7a38339007d0e5b437038674621550f3/LICENSE.md).
+3. Supply the saved file or that project's matching checkout.
+
+```sh
+python3 -m uv5rmini_emu.viewer --open /path/to/update.ufw --open-tools /path/to/ufw.js
+```
+
+Add `--check` for the same LCD navigation test. You can set
+`UV5RMINI_OPEN_TOOLS` to the reader path instead of repeating the option.
+The viewer verifies the whole update and reader before running Node locally.
+It checks the reader's validation result and the application hash before
+boot. It never connects to a radio, downloads a tool or writes out firmware.
+Stock updates, modified files and other builds are rejected.
+
 ## Experiment with a trusted raw application
 
 For developers with their own PI32v2 Mini code, opt in explicitly. The

@@ -11,7 +11,7 @@ import pi32v2_emu
 for module in (uv5rmini_emu, pi32v2_emu):
     if Path(module.__file__).resolve().parent != root / module.__name__:
         raise SystemExit("unexpected module origin")
-names = ["test_mini", "test_buses", "test_viewer", "test_profile", "test_raw", "test_open"]
+names = ["test_mini", "test_buses", "test_viewer", "test_profile", "test_raw", "test_open", "test_import"]
 suite = unittest.defaultTestLoader.loadTestsFromNames(names)
 result = unittest.TextTestRunner(verbosity=2).run(suite)
 if result.skipped or not result.testsRun or not result.wasSuccessful() or "gi" in sys.modules:

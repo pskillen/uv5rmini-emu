@@ -4,7 +4,7 @@ from hashlib import sha256
 from pathlib import Path
 
 from pi32v2_emu import viewer, viewer_gtk
-from . import board, radio, keypad, verify_dependency
+from . import board, radio, keypad, open_import, verify_dependency
 
 verify_dependency((viewer.Controller.tick, "viewer"), (viewer_gtk.show, "viewer_gtk"))
 
@@ -288,15 +288,20 @@ def run(device, check=False):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
-    parser.add_argument("app", type=Path, help="trusted local Mini app.bin")
+    parser.add_argument("app", type=Path, help="trusted local Mini application or tested Open update")
     mode = parser.add_mutually_exclusive_group()
-    mode.add_argument("--open", action="store_true", help="run a tested Open UV-5R Mini v1.0.22 raw build")
+    mode.add_argument("--open", action="store_true", help="run a tested Open UV-5R Mini v1.0.22 raw build or update")
     mode.add_argument("--experimental", action="store_true", help="run trusted raw code without stock boot support")
+    parser.add_argument("--open-tools", type=Path, help="local Open checkout or ufw.js for --open updates")
     parser.add_argument("--check", action="store_true", help="headless navigation test or one experimental time slice")
     args = parser.parse_args()
     try:
-        if args.experimental or args.open:
-            run_raw(raw(args.app), args.check, open_mini=args.open)
+        if args.open_tools and not args.open:
+            parser.error("--open-tools requires --open")
+        if args.open:
+            run_raw(open_import.read(args.app, args.open_tools), args.check, open_mini=True)
+        elif args.experimental:
+            run_raw(raw(args.app), args.check)
         else:
             run(radio.boot(stock(args.app)), args.check)
     except (OSError, ValueError, RuntimeError, radio.UnsafeAction, radio.RadioFault) as exc:

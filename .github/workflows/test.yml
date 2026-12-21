@@ -29,3 +29,4 @@ jobs:
           persist-credentials: false
       - run: python -I prepare.py tmp/core
       - run: make PYTHON=python check-dist
+      - run: python -m unittest discover -s tests -p node_reader.py
