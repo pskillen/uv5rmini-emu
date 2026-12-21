@@ -253,18 +253,46 @@ class OpenSettings(buses.SpiNor):
 
 
 class CalcShelf(OpenSettings):
-    """One CALC install on a blank Open shelf. No general shelf or system writes."""
+    """Accept only the ordered commands for this one guest operation."""
+
+    def __init__(self):
+        super().__init__()
+        self.prepare(None, 4192)
+
+    def prepare(self, old, size):
+        if (self.writes or self.denied or old not in (None, 0x101000, 0x105000)
+                or size not in (None, 4192, 4172) or (old is None and size is None)):
+            raise ValueError("invalid CALC transaction")
+        self._expected = []
+        self.destination = None
+        if size:
+            # The guest allocates a replacement before retiring the old copy.
+            base = self.destination = 0x105000 if old == 0x101000 else 0x101000
+            if self.data[0x100000] == 255:
+                self._expected.append((2, 0x100000, 16))
+            for i in range(4):
+                self._expected.append((0x20, base + 4096 * i, 0))
+            for offset in range(0, size, 256):
+                self._expected.append((2, base + 256 + offset, min(256, size - offset)))
+            self._expected.append((2, base, 44))
+        if old:
+            for i in (2, 3, 0):  # Two data sectors followed by the shelf header.
+                self._expected.append((0x20, old + 4096 * i, 0))
+
+    def config(self):
+        return super().config(), tuple(self._expected)
+
+    def _count(self):
+        return sum(start >= 0x100000 for _, start, _ in self.writes)
+
+    def finished(self):
+        return not self.denied and self._count() == len(self._expected)
 
     def _allow(self, op, start, size):
-        if op == 0x20:
-            # The image occupies two sectors plus two reserved data sectors.
-            return size == 0 and start in (0x101000, 0x102000, 0x103000, 0x104000)
-        if op == 2:
-            if (start, size) in ((0x100000, 16), (0x101000, 44), (0x102100, 96)):
-                return True  # marker, header, final short page
-            if 0x101100 <= start < 0x102100 and start % 256 == 0 and size == 256:
-                return True
-        return super()._allow(op, start, size)
+        if start < 0x100000:
+            return super()._allow(op, start, size)
+        index = self._count()
+        return not self.denied and index < len(self._expected) and self._expected[index] == (op, start, size)
 
 
 class ReadOnlyNor(buses.SpiNor):
