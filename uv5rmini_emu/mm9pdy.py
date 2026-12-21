@@ -137,6 +137,10 @@ def read(path, patch=None, tools=None):
 
 def boot(guest):
     """Cold boot an exact MM9PDY 1.1.2 application on a fresh synthetic board."""
+    return _boot(guest, None)
+
+
+def _boot(guest, flash):
     from . import board, demo_spi, layouts, radio
 
     app = bytes(guest.app)
@@ -147,7 +151,8 @@ def boot(guest):
         raise ValueError("expected a verified MM9PDY 1.1.2 application and matching base")
     build = next(b for b in radio.BUILDS if b.name == pin.base)
     layout = layouts.synthetic(pin.base == "nrf-v0.27")
-    h = board.boot_harness(app, int_flash=layout.image, ext_flash=demo_spi.build())
+    internal, external = flash if flash is not None else (layout.image, demo_spi.build())
+    h = board.boot_harness(app, int_flash=internal, ext_flash=external)
     layouts.attach(h, layout, app)
     h.profile = ("mm9pdy-1.1.2", pin.base, digest, layout.digest)
     device = radio.Radio(h, build, layout, app)
