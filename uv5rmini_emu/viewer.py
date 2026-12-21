@@ -345,8 +345,7 @@ def run_mod(guest, check=False):
 
 def run_saved(args):
     """Cold boot from the last committed NOR and save only a clean panel close."""
-    from .saved import open_radio
-
+    guest = None
     if args.mm9pdy:
         guest = mm9pdy.read(args.app, args.patch, args.open_tools)
         mode, data = "mm9pdy", guest.app
@@ -355,7 +354,13 @@ def run_saved(args):
     else:
         mode, data = "stock", stock(args.app)
 
-    with open_radio(args.radio, mode, data, factory=args.factory_reset, restore=args.restore_previous) as store:
+    play_saved(args.radio, mode, data, guest, factory=args.factory_reset, restore=args.restore_previous)
+
+
+def play_saved(name, mode, data, guest=None, *, factory=False, restore=False):
+    from .saved import open_radio
+
+    with open_radio(name, mode, data, factory=factory, restore=restore) as store:
         if mode == "open":
             session = OpenSession(data, artwork(), flash=store.flash)
         elif mode == "mm9pdy":
@@ -363,7 +368,7 @@ def run_saved(args):
             session.name = f"UV-5R Mini · MM9PDY 1.1.2 · {guest.base}"
         else:
             session = MiniRadio(radio._boot(data, store.flash), artwork())
-        session.name = args.radio + " · " + session.name
+        session.name = name + " · " + session.name
         try:
             viewer_gtk.show(session)
         finally:
