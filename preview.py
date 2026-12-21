@@ -26,6 +26,7 @@ pyproject.toml
 tests/run.py
 tests/test_buses.py
 tests/test_mini.py
+tests/test_open.py
 tests/test_profile.py
 tests/test_raw.py
 tests/test_viewer.py

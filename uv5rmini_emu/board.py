@@ -1,6 +1,7 @@
 """Mini memory map, reset state, high-level ROM helpers and device wiring."""
 import os
 import struct
+from hashlib import sha256
 
 from pi32v2_emu import buses, emu
 from pi32v2_emu.encoding import enc
@@ -208,6 +209,46 @@ def delay_loops(app):
     return out
 
 
+# Open UV-5R Mini v1.0.22, local default builds with FM and Bluetooth.
+# Exact raw application identities, independent of filenames and version strings.
+OPEN_BUILDS = {
+    "2ca44e8d8f53519b6468ec04751276d0705b5885e47bdba4ce2913047ac08e01": "NRF",
+    "f861871b29961d99997d6090b131adaf315ca7f7d4d45255d539f5121e79232c": "NRFB",
+}
+
+
+class OpenSettings(buses.SpiNor):
+    """Ephemeral, non-streaming NOR. Check a complete page before committing it."""
+    denied = False
+    # VFO and settings bitmaps and records (store/settings.h), radio name
+    # (store/name.c) and mode record (app/app.c) in upstream v1.0.22.
+    ranges = ((0x8000, 0x8008), (0x8010, 0x8010 + 60*66),
+              (0x9000, 0x9006), (0x9010, 0x9010 + 41*96),
+              (0xA800, 0xA820), (0xA900, 0xA920))
+
+    def __init__(self):
+        super().__init__(erased(EXT_FLASH_SIZE), EXT_JEDEC)
+
+    def xfer(self, b):
+        if len(self.cmd) >= len(self.data) + 5:
+            raise ValueError("oversized NOR transaction")
+        return super().xfer(b)
+
+    def permitted(self, start, size):
+        return (size > 0 and start % 256 + size <= 256
+                and any(lo <= start and start + size <= hi for lo, hi in self.ranges))
+
+    def cs(self, level):
+        c = self.cmd
+        if level and self.selected and self.wel and c and c[0] in (2, 0x81, 0x20, 0x52, 0xD8, 0x60, 0xC7):
+            start = int.from_bytes(c[1:4], "big")
+            size = len(c) - 4
+            if c[0] != 2 or not self.permitted(start, size):
+                self.denied = True
+                self.wel = 0
+        super().cs(level)
+
+
 class ReadOnlyNor(buses.SpiNor):
     """Disarm write-enable before a program or erase can change storage."""
     denied = False
@@ -221,13 +262,21 @@ class ReadOnlyNor(buses.SpiNor):
         return super().xfer(b)
 
 
-def boot_harness(app, log=None, steps_per_count=1, int_flash=None, ext_flash=None, uart1_rx=False, native=None, *, raw=False):
+def boot_harness(app, log=None, steps_per_count=1, int_flash=None, ext_flash=None, uart1_rx=False, native=None, *,
+                 raw=False, open_mini=False):
     """A Harness at app_entry with the board's models (module docstring); plain read-back registers record their
     accesses in log, when it is a list. native picks the models served in the core (native_features; a log needs
     the Python callbacks, so it forces none); the set is h.native. The models are reachable as h.gpio, h.adc, h.spi0, h.spi1, h.int_flash,
     h.ext_flash and h.lcd. Interrupts are on and idle skips to the next timer event. With uart1_rx, UART1 (the
     K-plug's UART in "UPDATE..." mode) is a models.JlUartRx, which also receives; the stock board's is transmit
-    only. With raw=True start at APP with reset registers and no loader, ROM hooks or loop shortcuts."""
+    only. With raw=True start at APP with reset registers and no loader, ROM hooks or loop shortcuts.
+    open_mini verifies an exact Open build and adds its timers and temporary settings to that direct entry."""
+    if open_mini:
+        app = bytes(app)
+        variant = OPEN_BUILDS.get(sha256(app).hexdigest())
+        if not variant:
+            raise ValueError("expected a tested Open UV-5R Mini v1.0.22 raw build")
+        raw = True
     h = models.Harness()
     h.native = frozenset() if log is not None else native_features(native)
     h.map_ram(RAM, RAM_SIZE, alias=(IRAM,))
@@ -243,6 +292,12 @@ def boot_harness(app, log=None, steps_per_count=1, int_flash=None, ext_flash=Non
         reset_boot(h.core, app, loader_args=True)
     h.add_device(TIMER0, 0x10, models.JlTimer(steps_per_count))
     h.add_device(TIMER1, 0x10, models.JlTimer(steps_per_count, irq=IRQ_TIMER1))
+    if open_mini:
+        h.variant = variant
+        h.profile = "open-1.0.22-" + variant
+        # Free-running clock and rest wakeup (driver/system.c).
+        h.timer2 = h.add_device(TIMER0 + 0x200, 0x10, models.JlTimer(steps_per_count))
+        h.timer3 = h.add_device(TIMER0 + 0x300, 0x10, models.JlTimer(steps_per_count, irq=7))
     h.core_regs = h.add_device(CORE, 0x200, models.CoreRegs(log))
     h.add_device(CORE_STATUS, 0x40, models.Bits({0: 0x20}, log))
     h.add_device(JL_DEBUG, 0x40, models.JlDebug(log))
@@ -259,7 +314,10 @@ def boot_harness(app, log=None, steps_per_count=1, int_flash=None, ext_flash=Non
     h.keypad = models.Keypad(h.gpio)
     nor = ReadOnlyNor if raw else models.SpiNor
     h.int_flash = nor(bytearray(int_flash) if int_flash is not None else erased(INT_FLASH_SIZE), INT_JEDEC)
-    h.ext_flash = nor(bytearray(ext_flash) if ext_flash is not None else erased(EXT_FLASH_SIZE), EXT_JEDEC)
+    if open_mini:
+        h.ext_flash = OpenSettings()
+    else:
+        h.ext_flash = nor(bytearray(ext_flash) if ext_flash is not None else erased(EXT_FLASH_SIZE), EXT_JEDEC)
     h.lcd = models.Lcd()
     h.lcd.dc(0)                  # follows P33 port R, which starts at 0
     h.p33 = h.add_device(P33, 0x100, models.JlP33(log))

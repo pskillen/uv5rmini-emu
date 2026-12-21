@@ -58,6 +58,47 @@ successful loader handoff about five seconds after reset. It increments
 `Radio.check_skips` without editing the image. Timing, signals, fonts,
 display orientation and loader behaviour are approximations.
 
+## Try the two tested Open builds
+
+If you already have a trusted raw application from
+[Open UV-5R Mini v1.0.22](https://github.com/MegaTheLEGEND/Open-UV5R-Mini/tree/v1.0.22),
+open it with the separate Open profile.
+
+```sh
+python3 -m uv5rmini_emu.viewer --open /path/to/firmware.bin
+python3 -m uv5rmini_emu.viewer --open /path/to/firmware.bin --check
+```
+
+Wait for the two frequency rows. Press M for Menu, Down to move from
+Channel to Scan, then Escape to return. The headless check compares those
+four LCD frames and reproduces the first frame after a cold reset.
+Execution can be slower than a real radio. Hold a key briefly if needed.
+
+The viewer identifies these exact raw builds by SHA-256.
+
+| Build | File | SHA-256 |
+| --- | --- | --- |
+| NRF | firmware.bin | `2ca44e8d8f53519b6468ec04751276d0705b5885e47bdba4ce2913047ac08e01` |
+| NRFB | firmware-nrfb.bin | `f861871b29961d99997d6090b131adaf315ca7f7d4d45255d539f5121e79232c` |
+
+Both came from upstream commit `89a21f5` with build ID
+`v1.0.22-c5e5edf`, the default feature set including FM and Bluetooth,
+pi32v2-llvm 23.1.6-2 for Linux and the SDK libraries from `fdc018d`.
+See the [upstream build instructions](https://github.com/MegaTheLEGEND/Open-UV5R-Mini/blob/v1.0.22/docs/BUILDING.md).
+The upstream project and third-party libraries retain their own terms.
+No firmware, SDK or compiler is included. Other versions, feature sets
+and browser builds may produce different files. An identity mismatch stops
+before execution. The experimental mode below has no Open-specific setup.
+
+This profile starts the raw application directly and models its two
+additional timers. Internal flash is read-only. External flash starts blank
+and permits temporary page programming only for VFO and settings logs,
+radio name and mode records. Erase, other writes and modeled transmit
+activity stop the session. Reset or closing the window loses all changes.
+Missing calibration can cause a warning or empty battery indicator.
+Boot and basic navigation were tested. App installation, firmware updates,
+RF, Bluetooth and audio operation are outside this check.
+
 ## Experiment with a trusted raw application
 
 For developers with their own PI32v2 Mini code, opt in explicitly. The
