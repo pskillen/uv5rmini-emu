@@ -4,7 +4,7 @@ from hashlib import sha256
 from pathlib import Path
 
 from pi32v2_emu import viewer, viewer_gtk
-from . import board, radio, keypad, open_import, verify_dependency
+from . import board, radio, keypad, mm9pdy, open_import, verify_dependency
 
 verify_dependency((viewer.Controller.tick, "viewer"), (viewer_gtk.show, "viewer_gtk"))
 
@@ -286,19 +286,61 @@ def run(device, check=False):
         session.close()
 
 
+# Complete Radio Info frames include the mod's two small build lines, which
+# aren't captured by the stock text layer. Compare the guest's LCD pixels.
+_MOD_INFO = {
+    "nrf-v0.27": "9b6ce18fb80fabca09f5bde1fcdc213b602e0c1dfc6ea5330af78d32311e3553",
+    "nrfb-v0.04": "fe60c75d85c8200ba2c87e148aff1365ab832ff4e06e316234fba5037f79967e",
+    "nrfb-v0.05": "0267e45241df1b0cef5c1dad419b372e6086d1da212e9bc7841b640c60280c6b",
+}
+
+
+def run_mod(guest, check=False):
+    device = mm9pdy.boot(guest)
+    session = MiniRadio(device, None if check else artwork())
+    session.name = f"UV-5R Mini · MM9PDY 1.1.2 · {device.build.name}"
+    try:
+        if not check:
+            viewer_gtk.show(session)
+            return
+        initial = session.frame()
+        for key in ("MENU", "UP", "UP", "UP", "MENU"):
+            device.press(key)
+            device.check_safe()
+        if device.screen().digest() != _MOD_INFO[device.build.name]:
+            raise RuntimeError("unexpected MM9PDY Radio Info screen")
+        for key in ("EXIT", "EXIT", "UP"):
+            device.press(key)
+            device.check_safe()
+        if not device.screen().has("CH-002") or session.frame() == initial:
+            raise RuntimeError("MM9PDY channel change failed")
+        session.reset()
+        if session.frame() != initial or session.h.keypad.pressed:
+            raise RuntimeError("MM9PDY reset failed")
+        print(session.name, "Radio Info, channel and reset passed (one synthetic loader handoff)")
+    finally:
+        session.close()
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
-    parser.add_argument("app", type=Path, help="trusted local Mini application or tested Open update")
+    parser.add_argument("app", type=Path, help="trusted local Mini application or verified update")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--open", action="store_true", help="run a tested Open UV-5R Mini v1.0.22 raw build or update")
+    mode.add_argument("--mm9pdy", action="store_true", help="run an exact MM9PDY Mini 1.1.2 build")
+    parser.add_argument("--patch", type=Path, help="matching MM9PDY release patch for an original stock update")
     mode.add_argument("--experimental", action="store_true", help="run trusted raw code without stock boot support")
-    parser.add_argument("--open-tools", type=Path, help="local Open checkout or ufw.js for --open updates")
+    parser.add_argument("--open-tools", type=Path, help="local Open checkout or ufw.js for update files")
     parser.add_argument("--check", action="store_true", help="headless navigation test or one experimental time slice")
     args = parser.parse_args()
     try:
-        if args.open_tools and not args.open:
-            parser.error("--open-tools requires --open")
-        if args.open:
+        if args.open_tools and not (args.open or args.mm9pdy):
+            parser.error("--open-tools requires --open or --mm9pdy")
+        if args.patch and not args.mm9pdy:
+            parser.error("--patch requires --mm9pdy")
+        if args.mm9pdy:
+            run_mod(mm9pdy.read(args.app, args.patch, args.open_tools), args.check)
+        elif args.open:
             run_raw(open_import.read(args.app, args.open_tools), args.check, open_mini=True)
         elif args.experimental:
             run_raw(raw(args.app), args.check)
