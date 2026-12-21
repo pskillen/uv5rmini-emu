@@ -15,7 +15,7 @@ them in an ignored directory. No package registry or compiled emulator is needed
 
 ```sh
 git clone https://github.com/pskillen/pi32v2-emu.git ../mini-core
-git -C ../mini-core checkout --detach abe454ff848e833d3ace4bc9659a647c11f6df09
+git -C ../mini-core checkout --detach e46b2e11414d0a7b0fa2b7b086daf31157933419
 python3 -I prepare.py ../mini-core
 make check
 make viewer
