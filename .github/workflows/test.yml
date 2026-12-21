@@ -24,9 +24,31 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: pskillen/pi32v2-emu
-          ref: 81b83ffa27a14ebb3b1a641b34f103b5264709e5
+          ref: abe454ff848e833d3ace4bc9659a647c11f6df09
           path: tmp/core
           persist-credentials: false
       - run: python -I prepare.py tmp/core
       - run: make PYTHON=python check-dist
       - run: python -m unittest discover -s tests -p node_reader.py
+
+  ubuntu-package:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: pskillen/pi32v2-emu
+          ref: abe454ff848e833d3ace4bc9659a647c11f6df09
+          path: tmp/core
+          persist-credentials: false
+      - run: python3 -I tmp/core/preview.py
+      - run: bash packaging/check.sh tmp/core/dist/pi32v2-emu.tar.gz dist/ubuntu
+      - uses: actions/upload-artifact@v4
+        with:
+          name: uv5rmini-emu-ubuntu-24.04-amd64
+          path: dist/ubuntu/*
+          if-no-files-found: error
+          compression-level: 0
