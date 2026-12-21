@@ -88,6 +88,13 @@ class Slot(buses.SpiNor):
     def config(self):
         return super().config(), self._identity, self._plans, self._cached
 
+    def save(self):
+        return super().save(), self._complete
+
+    def load(self, state):
+        nor, self._complete = state
+        super().load(nor)
+
     def _stored_view(self, address, block):
         cpu = self._format.core
         cpu.poke(0x1000, block)

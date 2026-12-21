@@ -282,11 +282,16 @@ def _play(h, name, selected="CALC"):
             self.name = f"Open {h.variant} · {apps(h.ext_flash.data)[selected][0].label} · {name or 'temporary'}"
             self.reason = ""
             self.initial = h.snapshot()
+            self.opening_xip = h.core.peek(calc_slot.XIP, h.int_flash.end - calc_slot.START)
 
         def reset(self):
             self.close()
             if self._safe():
+                # Loading another app changed the mapped code image. Restore
+                # just the session's cache window before CPU image validation.
+                self.h.core.poke(calc_slot.XIP, self.opening_xip)
                 self.h.restore(self.initial)
+                self.h.int_flash.check_close()
 
     panel = Panel()
     try:
