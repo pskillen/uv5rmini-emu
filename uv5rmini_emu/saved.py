@@ -8,10 +8,11 @@ import re
 import secrets
 import stat
 
-from . import board, demo_spi, layouts, mm9pdy, radio
+from . import board, calc, calc_slot, demo_spi, layouts, mm9pdy, radio
 
 # Change the schema whenever the persisted ranges or their meanings change.
 SCHEMA = b"MINI-NOR-1\0"
+OPEN_SCHEMA = b"MINI-NOR-2\0"
 DIR = os.O_DIRECTORY | os.O_NOFOLLOW | os.O_RDONLY
 
 
@@ -71,9 +72,11 @@ def _replace(fd, name, data):
 class _Store:
     def __init__(self, name, mode, app):
         digest = sha256(app).hexdigest()
+        self._open = mode == "open"
         if mode == "open" and digest in board.OPEN_BUILDS:
             self._factory = (bytes(board.erased(board.INT_FLASH_SIZE)), bytes(board.erased(board.EXT_FLASH_SIZE)))
             self._ranges = [(1, lo, hi) for lo, hi in board.OpenSettings.ranges]
+            self._ranges.append((1, calc.SHELF_START, calc.SHELF_END))
         else:
             if mode == "stock":
                 base = radio.identify(app).name
@@ -86,15 +89,26 @@ class _Store:
             layout = layouts.synthetic(base == "nrf-v0.27")
             self._factory = (layout.image, bytes(demo_spi.build()))
             self._ranges = [(0, *layout.vm), (1, 0, radio.EXT_PROTECTED)]
-        self._header = SCHEMA + sha256(f"{name}/{mode}/{digest}".encode()).digest()
+        self._identity = sha256(f"{name}/{mode}/{digest}".encode()).digest()
+        self._header = (OPEN_SCHEMA if self._open else SCHEMA) + self._identity
         self._size = len(self._header) + sum(hi - lo for _, lo, hi in self._ranges) + 32
         self._fd = None
 
-    def _validate(self, record):
-        if len(record) != self._size or sha256(record[:-32]).digest() != record[-32:]:
+    def _validate(self, record, size):
+        if len(record) != size or sha256(record[:-32]).digest() != record[-32:]:
             return None
-        if not record.startswith(self._header):
+        legacy = size != self._size
+        header = SCHEMA + self._identity if legacy else self._header
+        if not record.startswith(header):
             raise ValueError("radio schema, name or firmware mismatch")
+        if legacy:
+            data = self._header + record[len(header):-32] + calc.EMPTY
+            return data + sha256(data).digest()
+        if self._open:
+            try:
+                calc.installed(record[-32 - len(calc.EMPTY):-32])
+            except ValueError:
+                return None
         return record
 
     def load(self, fd, factory, restore):
@@ -107,12 +121,17 @@ class _Store:
                 raise ValueError("no saved radio, check the name")
             self.flash = self._factory
             return
-        self._current = self._validate(pair[self._size:])
+        # Both old Open records together fit in less than one new slot.
+        # Normalize each independently, without rewriting until a changed save.
+        size = self._size
+        if self._open and len(pair) < size:
+            size -= len(calc.EMPTY)
+        self._current = self._validate(pair[size:], size)
         if restore:
-            backup = pair[:self._size]
-            if backup == bytes(self._size):
+            backup = pair[:size]
+            if backup == bytes(size):
                 raise ValueError("no previous save for this radio")
-            self._previous = self._validate(backup)
+            self._previous = self._validate(backup, size)
             if self._previous is None:
                 raise ValueError("damaged previous save")
             saved = self._previous
@@ -130,9 +149,21 @@ class _Store:
             pos += hi-lo
         self.flash = tuple(map(bytes, flash))
 
+    def commit_board(self, h):
+        internal = h.int_flash.data
+        if isinstance(h.int_flash, calc_slot.Slot):
+            if not self._open or not calc.has_calc(h.ext_flash.data):
+                raise ValueError("unexpected CALC cache")
+            h.int_flash.check_close()
+            # Rebuild the executable cache through the guest on the next launch.
+            internal = self._factory[0]
+        self.commit(internal, h.ext_flash.data)
+
     def commit(self, internal, external):
         if self._fd is None:
             raise ValueError("radio is closed")
+        if self._open:
+            calc.installed(external[calc.SHELF_START:calc.SHELF_END])
         flash = [bytearray(internal), bytearray(external)]
         data = bytearray(self._header)
         for chip, lo, hi in self._ranges:

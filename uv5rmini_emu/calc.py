@@ -1,6 +1,7 @@
-"""Check one local CALC installation on a disposable Open UV-5R Mini."""
+"""Install or open the verified CALC module on an Open UV-5R Mini."""
 import argparse
 from base64 import b64encode
+from contextlib import nullcontext
 from hashlib import sha256
 from pathlib import Path
 from struct import unpack_from
@@ -12,6 +13,28 @@ SIZE = 4192
 CRC = 0xB88C36D2
 DIGEST = "64e73728b0bd25065261f754910f5a477011db7e9ed1e24dff68bb912bd47406"
 ENTRY = b"@xapp 1E 0100 1060 B88C36D2 04 CALC"
+
+
+# Both pinned builds produce exactly this external NOR allocation, including
+# the marker, header, module, padding and two unused data sectors.
+SHELF_START, SHELF_END = 0x100000, 0x105000
+EMPTY = bytes(board.erased(SHELF_END - SHELF_START))
+SHELF_HASH = "59175ea15478b997d27e56e635d7000fbe2dedbac796030d2f7ef8b78f65149d"
+
+
+def installed(shelf):
+    if shelf == EMPTY:
+        return False
+    if sha256(shelf).hexdigest() != SHELF_HASH:
+        raise ValueError("unrecognized or damaged CALC shelf")
+    return True
+
+
+def has_calc(external):
+    """Only one verified allocation, with no other executable shelf entries."""
+    if len(external) != board.EXT_FLASH_SIZE or external.count(255, SHELF_END) != len(external) - SHELF_END:
+        raise ValueError("unexpected external app storage")
+    return installed(external[SHELF_START:SHELF_END])
 
 
 def validate(data):
@@ -62,10 +85,11 @@ def _inventory(h, installed):
         raise RuntimeError("unexpected guest API or app inventory")
 
 
-def check(app, module, *, launch=False):
-    """Send the module through guest UART DMA. Reboot from the resulting NOR."""
+def _install(app, module, external):
     validate(module)
     h = board.boot_harness(app, open_mini=True, uart1_rx=True, calc_install=True)
+    if external is not None:
+        h.ext_flash.data[:] = external
     _run(h, 3000)
     _inventory(h, False)
     if _send(h, b"ask 0 1 CALC"):
@@ -87,8 +111,20 @@ def check(app, module, *, launch=False):
     if h.ext_flash.data[0x101100:0x101100 + SIZE] != module:
         raise RuntimeError("installed CALC does not match input")
 
+    return h.ext_flash.data
+
+
+def check(app, module, *, launch=False, external=None):
+    """Install via guest UART or cold boot with an existing, pinned shelf."""
+    present = external is not None and has_calc(external)
+    if module is not None:
+        if present:
+            raise ValueError("CALC already installed, omit the module file to reopen")
+        external = _install(app, module, external)
+    if external is None or not has_calc(external):
+        raise ValueError("CALC not installed, supply the CALC module file")
     cold = board.boot_harness(app, open_mini=True, uart1_rx=True, calc_run=launch)
-    cold.ext_flash.data[:] = h.ext_flash.data
+    cold.ext_flash.data[:] = external
     _run(cold, 3000)
     _inventory(cold, True)
     if not launch:
@@ -133,14 +169,14 @@ def _open(h):
         raise RuntimeError("expected the CALC screen with a zero")
 
 
-def _play(h):
+def _play(h, name):
     from . import viewer
 
     class Panel(viewer.OpenSession):
         def __init__(self):
             self.h = h
             self.skin = viewer.artwork()
-            self.name = f"Open {h.variant} · CALC 1.0 · temporary"
+            self.name = f"Open {h.variant} · CALC 1.0 · {name or 'temporary'}"
             self.reason = ""
             self.initial = h.snapshot()
 
@@ -154,31 +190,45 @@ def _play(h):
         viewer.viewer_gtk.show(panel)
     finally:
         panel.close()
+    if panel.stopped or not panel._safe():
+        raise RuntimeError("radio stopped, previous save retained")
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("firmware", type=Path)
-    parser.add_argument("module", type=Path)
+    parser.add_argument("module", type=Path, nargs="?", help="only required for the first install")
+    parser.add_argument("--radio", help="install on or reopen a named Open radio")
     parser.add_argument("--open-tools", type=Path)
     parser.add_argument("--launch", action="store_true", help="calculate 2 + 3 and relaunch from cache after reboot")
     parser.add_argument("--play", action="store_true", help="run the launch check, then open the calculator panel")
     args = parser.parse_args()
     try:
-        if not args.module.is_file():
-            raise ValueError("select a local CALC module")
-        with args.module.open("rb") as stream:
-            module = stream.read(SIZE + 1)
-        if args.play:
-            print("Installing and checking CALC before opening the panel. This may take a minute.", flush=True)
-        cold = check(open_import.read(args.firmware, args.open_tools), module, launch=args.launch or args.play)
-        if args.launch or args.play:
-            print(f"Open {cold.variant} CALC 1.0 displayed 2 + 3 = 5 and reopened from cache after reboot. "
-                  "Temporary check only.")
+        module = None
+        if args.module is not None:
+            if not args.module.is_file():
+                raise ValueError("select a local CALC module")
+            with args.module.open("rb") as stream:
+                module = stream.read(SIZE + 1)
+            validate(module)
+        elif args.radio is None:
+            parser.error("supply a module or --radio")
+        app = open_import.read(args.firmware, args.open_tools)
+        session = nullcontext()
+        if args.radio is not None:
+            from .saved import open_radio
+            session = open_radio(args.radio, "open", app)
+        with session as store:
             if args.play:
-                _play(cold)
-        else:
-            print(f"Open {cold.variant} listed CALC 1.0 after install and cold boot. Temporary check only, app not run.")
+                print("Checking CALC before opening the panel. This may take a minute.", flush=True)
+            launch = args.launch or args.play
+            cold = check(app, module, launch=launch, external=store.flash[1] if store else None)
+            if args.play:
+                _play(cold, args.radio)
+            if store:
+                store.commit_board(cold)
+        result = "displayed 2 + 3 = 5 and reopened from cache after reboot" if launch else "listed after cold boot"
+        print(f"Open {cold.variant} CALC 1.0 {result}.", f"Radio {args.radio}." if store else "Temporary check only.")
     except (ValueError, RuntimeError, OSError) as exc:
         parser.error(str(exc))
 

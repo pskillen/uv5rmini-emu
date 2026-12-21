@@ -8,7 +8,7 @@ from unittest import TestCase
 from unittest.mock import patch
 
 from pi32v2_emu.encoding import enc
-from uv5rmini_emu import board, radio, saved, viewer
+from uv5rmini_emu import board, calc, radio, saved, viewer
 
 
 class Saved(TestCase):
@@ -212,6 +212,108 @@ class Saved(TestCase):
         with self.assertRaisesRegex(ValueError, "mismatch"):
             with self.opened("other"):
                 self.fail()
-        with patch.object(saved, "SCHEMA", b"MINI-NOR-2\0"), self.assertRaisesRegex(ValueError, "mismatch"):
+        with patch.object(saved, "OPEN_SCHEMA", b"MINI-NOR-3\0"), self.assertRaisesRegex(ValueError, "mismatch"):
             with self.opened():
                 self.fail()
+
+    def legacy(self):
+        # Original C1 wire format, independent of the new encoder.
+        self.change(1)
+        path = next(self.root.rglob("current"))
+        def record(value):
+            identity = sha256(f"home/open/{sha256(self.app).hexdigest()}".encode()).digest()
+            body = b"MINI-NOR-1\0" + identity + bytes([value]) * 7974
+            return body + sha256(body).digest()
+        path.write_bytes(record(1) + record(2))
+        return path
+
+    def test_legacy_rotation(self):
+        path = self.legacy()
+        before = path.read_bytes()
+        self.assert_pair(2, 1)
+        with self.opened() as store:
+            self.assertEqual(store.flash[1][calc.SHELF_START:calc.SHELF_END], calc.EMPTY)
+            store.commit(*store.flash)
+        self.assertEqual(path.read_bytes(), before)
+        with patch.object(os, "replace", side_effect=OSError("interrupted")), self.assertRaises(OSError):
+            self.change(3)
+        self.assertEqual(path.read_bytes(), before)
+        self.assert_pair(2, 1)
+        with self.opened(restore=True) as store:
+            store.commit(*store.flash)
+        self.assert_pair(1, 2)
+        self.assertTrue(path.read_bytes().startswith(b"MINI-NOR-2\0"))
+
+    def test_legacy_recovery(self):
+        path = self.legacy()
+        for length in (8049, 16097):
+            path.write_bytes(self.legacy().read_bytes()[:length])
+            with self.assertRaises(ValueError):
+                with self.opened():
+                    self.fail()
+            with self.opened(restore=True) as store:
+                self.assertEqual(store.flash[1][0xa800], 1)
+                store.commit(*store.flash)
+            self.assert_pair(1, 1)
+
+    def test_verified_shelf(self):
+        path = self.legacy()
+        image = b"Z" * len(calc.EMPTY)
+        self.enterContext(patch.object(calc, "SHELF_HASH", sha256(image).hexdigest()))
+        with self.opened() as store:
+            internal, external = store.flash
+            ext = bytearray(external)
+            ext[calc.SHELF_START:calc.SHELF_END] = image
+            store.commit(internal, ext)
+        good = path.read_bytes()
+        self.assert_pair(2, 2)
+        with self.opened() as store:
+            self.assertEqual(store.flash[1], ext)
+            ext[calc.SHELF_START + 0x1100] ^= 1
+            with self.assertRaisesRegex(ValueError, "shelf"):
+                store.commit(internal, ext)
+        self.assertEqual(path.read_bytes(), good)
+        # Recomputing the outer damage checksum cannot authorize executable changes.
+        for index in (0, 0x1000, 0x1100, len(image) - 1):
+            bad = bytearray(good)
+            half = len(good) // 2
+            bad[-32 - len(image) + index] ^= 1
+            bad[-32:] = sha256(bad[half:-32]).digest()
+            path.write_bytes(bad)
+            with self.assertRaisesRegex(ValueError, "damaged"):
+                with self.opened():
+                    self.fail()
+            with self.opened(restore=True) as store:
+                self.assertEqual(store.flash[1], external)
+        path.write_bytes(good)
+        with self.opened(factory=True) as store:
+            store.commit(*store.flash)
+        with self.opened(restore=True) as store:
+            self.assertEqual(store.flash[1][calc.SHELF_START:calc.SHELF_END], image)
+            store.commit(*store.flash)
+        with self.opened("other") as store:
+            self.assertEqual(store.flash[1][calc.SHELF_START:calc.SHELF_END], calc.EMPTY)
+
+    def test_failed_install(self):
+        path = self.legacy()
+        before = path.read_bytes()
+        module = self.root / "module"
+        module.write_bytes(b"demo")
+        argv = ["calc", "firmware.bin", str(module), "--radio", "home"]
+        with patch("sys.argv", argv), patch("sys.stderr"), patch.object(calc.open_import, "read", return_value=self.app), \
+                patch.object(calc, "validate"), patch.object(calc, "_install", side_effect=RuntimeError("failed")), \
+                self.assertRaises(SystemExit):
+            calc.main()
+        self.assertEqual(path.read_bytes(), before)
+        with self.assertRaisesRegex(ValueError, "not installed"):
+            calc.check(self.app, None)
+
+    def test_refuse_extra_shelf_before_boot(self):
+        with self.opened() as store:
+            internal, external = store.flash
+            ext = bytearray(external)
+            ext[calc.SHELF_END] = 0
+            with self.assertRaisesRegex(ValueError, "app storage"):
+                viewer.OpenSession(self.app, None, flash=(internal, ext))
+            with self.assertRaisesRegex(ValueError, "app storage"):
+                calc.check(self.app, None, external=ext)

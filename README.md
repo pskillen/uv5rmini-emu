@@ -67,7 +67,8 @@ Restoring a backup makes the displaced healthy save the next backup.
 If the current record is damaged, recovery keeps the good backup.
 Checksums detect damage but do not authenticate files from other people.
 The emulator never stores your firmware file there. Simulated settings
-can contain personal information.
+can contain personal information. A radio with CALC installed also
+contains a local copy of the app in its simulated external flash.
 
 Without `--radio`, closing the panel discards all changes. Automated
 `--check` and experimental sessions always use disposable storage.
@@ -137,7 +138,7 @@ and browser builds may produce different files. An identity mismatch stops
 before execution. The experimental mode below has no Open-specific setup.
 
 This profile starts the raw application directly and models its two
-additional timers. Internal flash is read-only. A new radio's external flash starts blank
+additional timers. A new radio has read-only internal flash. Its external flash starts blank
 and permits page programming only for VFO and settings logs,
 radio name and mode records. Erase, other writes and modeled transmit
 activity stop the session. Use a named radio to keep changes on close.
@@ -145,13 +146,13 @@ Missing calibration can cause a warning or empty battery indicator.
 Boot and basic navigation were tested. App installation, firmware updates,
 RF, Bluetooth and audio operation are outside this check.
 
-### Run CALC on a temporary Open radio
+### Run CALC on an Open radio
 
 This developer check exercises the Open updater over a simulated cable.
 It presses MENU on the virtual keypad, sends one app, checks the guest's
 inventory, then cold boots with the same virtual flash and checks again.
-It takes no action on a physical radio. Closing the check discards the
-installation. Add `--play` to open the calculator in the desktop panel.
+It takes no action on a physical radio. Add `--radio Home` to keep the
+app or omit it for a temporary check. Use `--play` to open CALC directly.
 
 Use your own trusted local builds. The check accepts the exact Open
 firmware above and one CALC 1.0 module. The tested module came from
@@ -177,7 +178,11 @@ Different app, compiler or system sources may produce a different file.
 From the emulator checkout run
 
 ```sh
-python3 -m uv5rmini_emu.calc /path/to/firmware.bin /path/to/calc.bin --play
+# First install on Home. Existing Open settings are preserved.
+python3 -m uv5rmini_emu.calc /path/to/firmware.bin /path/to/calc.bin --radio Home
+
+# On later launches, supply only the same firmware and radio name.
+python3 -m uv5rmini_emu.calc /path/to/firmware.bin --radio Home --play
 ```
 
 Allow about a minute for installation and two virtual restarts. The
@@ -187,14 +192,25 @@ opening calculator screen. Use `--launch` instead of `--play` for a
 headless check of that calculation and a second launch from cache.
 Omit both flags to stop after the inventory check.
 
-Only this command permits the first allocation on an empty app shelf.
-The launch modes additionally allow the guest to fill two unused
-internal flash sectors for CALC. The emulator runs the verified Open
+You can also open the regular panel with
+`python3 -m uv5rmini_emu.viewer --open /path/to/firmware.bin --radio Home`
+and choose **Menu → Apps → CALC**. A different radio name starts
+independently. Factory reset removes CALC and settings together.
+Restore previous recovers the last changed generation.
+
+Older Open saves load with an empty app shelf. The next changed save
+upgrades the format and keeps the displaced settings as the backup.
+Older emulator versions cannot open the upgraded file. The emulator
+accepts only an empty shelf or the verified CALC allocation. It saves
+no internal execution cache. Each new session lets the guest rebuild
+that cache in two free internal sectors when CALC first opens.
+
+Only the install command can create the external allocation. The emulator runs the verified Open
 application's own storage routine in a separate CPU to model how the
 stored bytes correspond to executable memory. Completed writes update
-that memory immediately. It does not simulate cache delay. After reboot
-the cache is read-only. Other apps, updates, removal and saving the
-installation to a named radio are unsupported.
+that memory immediately. It does not simulate cache delay. The launch
+check locks the cache after its second restart. Other apps, updates
+and individual app removal are unsupported.
 The upstream app, compiler and SDK remain under their respective terms
 and are not included here.
 
