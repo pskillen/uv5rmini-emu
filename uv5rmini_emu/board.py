@@ -238,15 +238,33 @@ class OpenSettings(buses.SpiNor):
         return (size > 0 and start % 256 + size <= 256
                 and any(lo <= start and start + size <= hi for lo, hi in self.ranges))
 
+    def _allow(self, op, start, size):
+        return op == 2 and self.permitted(start, size)
+
     def cs(self, level):
         c = self.cmd
         if level and self.selected and self.wel and c and c[0] in (2, 0x81, 0x20, 0x52, 0xD8, 0x60, 0xC7):
             start = int.from_bytes(c[1:4], "big")
             size = len(c) - 4
-            if c[0] != 2 or not self.permitted(start, size):
+            if not self._allow(c[0], start, size):
                 self.denied = True
                 self.wel = 0
         super().cs(level)
+
+
+class CalcShelf(OpenSettings):
+    """One CALC install on a blank Open shelf. No general shelf or system writes."""
+
+    def _allow(self, op, start, size):
+        if op == 0x20:
+            # The image occupies two sectors plus two reserved data sectors.
+            return size == 0 and start in (0x101000, 0x102000, 0x103000, 0x104000)
+        if op == 2:
+            if (start, size) in ((0x100000, 16), (0x101000, 44), (0x102100, 96)):
+                return True  # marker, header, final short page
+            if 0x101100 <= start < 0x102100 and start % 256 == 0 and size == 256:
+                return True
+        return super()._allow(op, start, size)
 
 
 class ReadOnlyNor(buses.SpiNor):
@@ -263,7 +281,7 @@ class ReadOnlyNor(buses.SpiNor):
 
 
 def boot_harness(app, log=None, steps_per_count=1, int_flash=None, ext_flash=None, uart1_rx=False, native=None, *,
-                 raw=False, open_mini=False):
+                 raw=False, open_mini=False, calc_install=False):
     """A Harness at app_entry with the board's models (module docstring); plain read-back registers record their
     accesses in log, when it is a list. native picks the models served in the core (native_features; a log needs
     the Python callbacks, so it forces none); the set is h.native. The models are reachable as h.gpio, h.adc, h.spi0, h.spi1, h.int_flash,
@@ -271,6 +289,8 @@ def boot_harness(app, log=None, steps_per_count=1, int_flash=None, ext_flash=Non
     K-plug's UART in "UPDATE..." mode) is a models.JlUartRx, which also receives; the stock board's is transmit
     only. With raw=True start at APP with reset registers and no loader, ROM hooks or loop shortcuts.
     open_mini verifies an exact Open build and adds its timers and temporary settings to that direct entry."""
+    if calc_install and not (open_mini and uart1_rx):
+        raise ValueError("CALC installation requires the Open profile and cable receiver")
     if open_mini:
         app = bytes(app)
         variant = OPEN_BUILDS.get(sha256(app).hexdigest())
@@ -315,7 +335,7 @@ def boot_harness(app, log=None, steps_per_count=1, int_flash=None, ext_flash=Non
     nor = ReadOnlyNor if raw else models.SpiNor
     h.int_flash = nor(bytearray(int_flash) if int_flash is not None else erased(INT_FLASH_SIZE), INT_JEDEC)
     if open_mini:
-        h.ext_flash = OpenSettings()
+        h.ext_flash = CalcShelf() if calc_install else OpenSettings()
     else:
         h.ext_flash = nor(bytearray(ext_flash) if ext_flash is not None else erased(EXT_FLASH_SIZE), EXT_JEDEC)
     h.lcd = models.Lcd()
