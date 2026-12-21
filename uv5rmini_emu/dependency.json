@@ -1,0 +1,24 @@
+{
+  "archive": "bfdf8bc4bef60bb2a8a4b749a1ed34b695f6d44b41fb91ec112d24a6c7f4a14d",
+  "commit": "5e05f64e66b2e6ed1bc9f9fe865c59d6f8f1415f",
+  "files": {
+    "CC0-1.0.txt": "a2010f343487d3f7618affe54f789f5487602331c0a8d03f49e9a7c547cf0499",
+    "__init__.py": "081f68140cc2a5eb509dee15a4db3d7480f5a2f9bdf80d58f05f9c55a1fc52fd",
+    "_build.py": "e043c373a0b1652e163428efafbcd4d478212bdeec2ffb1601b2488631ccd20a",
+    "ac695n.py": "61779a3eb1c3a5c30401a6880af1d2e6c493755cb8adc59b55d8dc4e6dd495ba",
+    "buses.py": "edef63f8162d840bd9733e628aea3eeec6bcf085413639ca215c5db883d954fd",
+    "debug.py": "3eab6ff922ea14e27da385482edf74b765d43a6d6eab683446eaa17f2f88ab5f",
+    "emu.c": "adb2ea22d5dd76caad6b695fee82de5255d151436f96b43ea22e41231e75d6a2",
+    "emu.h": "75bf8d77ec623f5cb1b7b497bdfbdfb0dc93dabbe8469df483d91d0a91ed06d2",
+    "emu.py": "4d823e071a7e821a640826c324838a37ed71f9179327c65f00040918f7b1ce86",
+    "encoding.py": "ed1e51d463af43cfa917505470f8c8357aae1caa26893c9244e53ded836b72ac",
+    "gen_c.py": "f02e78f1a404e5afeeaa5780843a887da6c2cdfc45d37b04305967ccd8bb93f1",
+    "gen_sleigh.py": "820843c390537c3732ebde9ac7dc72afd9971a75ff3c570b7cb754d7725b3f77",
+    "machine.py": "053021d629161a9904a7c40a0c2e07547ae34900c8dfce8450dc9a0d275e9310",
+    "pi32v2.toml": "1062df54d83fa39b2c5c2d0fac191e2a81e1aa5374bc1f5e972bb16e8d02954d",
+    "routine.py": "b9bf1b9f7cbaea8def7a89dd4e06ff66292c7b04b2bdd46c65b53279b91711cc",
+    "viewer.py": "4010652b73c867fc8b58bcf68dcc3064c1356fe6a834e64b48af1f82d128f0a7",
+    "viewer_gtk.py": "811ac201e2126436abc86f8b9150b3a27851949a0a5d74a3679d08bc9b930c1d"
+  },
+  "tree": "313961d2e0d9d8e1057438d2f4204f7f8a8bbdd0"
+}

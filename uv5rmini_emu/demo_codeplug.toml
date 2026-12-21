@@ -1,0 +1,69 @@
+# The emulator's demo codeplug: made up for the demo, never a radio's (demo_spi.py builds the external
+# flash from it). Simplex amateur and PMR446 frequencies on both bands; channels are CH-001 onwards in this order.
+# Every screenshot and regression test runs on this data.
+
+ani = [1, 2, 3, 4, 5]                 # the DTMF ANI code (Radio Info "Radio:"), 0xA000
+
+# Channels: RX and TX in MHz (10 Hz resolution), a name of up to 12 ASCII characters, scan = SCAN ADD.
+# CH-001, 002, 003 and 006 form the scan list.
+[[channel]]
+rx = "145.50000"
+tx = "145.50000"
+name = "CALL 2M"
+scan = true
+
+[[channel]]
+rx = "145.52500"
+tx = "145.52500"
+name = "S20"
+scan = true
+
+[[channel]]
+rx = "433.50000"
+tx = "433.50000"
+name = "CALL 70CM"
+scan = true
+
+[[channel]]
+rx = "446.00625"
+tx = "446.00625"
+name = "PMR 1"
+scan = false
+
+[[channel]]
+rx = "446.01875"
+tx = "446.01875"
+name = "PMR 2"
+scan = false
+
+[[channel]]
+rx = "145.62500"
+tx = "145.02500"
+name = "RPT DEMO"
+scan = true
+
+# What each side shows at power-on (the current-channel log, 0xB000): channel numbers as on screen.
+[current]
+a = 1
+b = 3
+
+# The two VFOs (the VFO log, 0x8000), MHz.
+[vfo]
+a = "145.50000"
+b = "433.50000"
+
+# The settings block (RAM 0x19CC0, the 0x9000 log). Names are demo_spi.SETTINGS_FIELDS; the rest of the block is 0.
+[settings]
+squelch = 3                 # Squelch: Level 3
+backlight = 3               # BackLight: 15 s (0 ALWAYS ON, 1-4 = 5, 10, 15, 20 s)
+dual_watch = 0              # off
+language = 0                # English (1 = Chinese)
+scan_mode = 1               # Carrier (0 Time, 2 Search)
+channel_mode = 0x11         # low nibble side A, high nibble side B: 1 = channel mode
+keypad_lock = 0
+power_on_display = 0        # the boot picture
+sk1_short = 0x07            # PRESS SK1: FM radio
+key2 = 0x1C                 # the second programmable key: scan
+menu_flags = 0x01           # bit 0 shows the Reset menu (the factory default)
+freq_ranger_low = 400       # Freq Ranger, MHz
+freq_ranger_high = 470

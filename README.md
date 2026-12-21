@@ -6,3 +6,79 @@ No radio or firmware is included. This independent project has no affiliation
 with the manufacturer.
 
 Project code is licensed under GPL-3.0-only. See [LICENSE](LICENSE).
+
+## Try the demo without a radio
+
+Use Linux with Python 3.11–3.14, GCC and Make. Start in a fresh checkout.
+The preparation step verifies the exact generic source files before placing
+them in an ignored directory. No package registry or compiled emulator is needed.
+
+```sh
+git clone https://github.com/pskillen/pi32v2-emu.git ../mini-core
+git -C ../mini-core checkout --detach 5e05f64e66b2e6ed1bc9f9fe865c59d6f8f1415f
+python3 -I prepare.py ../mini-core
+make check
+make viewer
+```
+
+Hold Up to turn the blue square green. This [synthetic demo](DEMO.md)
+executes a short program that samples the keypad and draws via SPI.
+For desktop use on Ubuntu install gir1.2-gtk-4.0, gir1.2-gdkpixbuf-2.0,
+python3-gi and python3-gi-cairo. Tests and headless checks work without them.
+
+## Run a local stock image
+
+If you already have an authorized raw stock application file, use
+
+```sh
+python3 -m uv5rmini_emu.viewer /path/to/app.bin --check
+python3 -m uv5rmini_emu.viewer /path/to/app.bin
+```
+
+The first command checks the menu and reset without a desktop.
+The second opens the rendered radio. Click the face or use the labelled
+buttons and keyboard shortcuts. M opens Menu, Escape exits, V selects V/M,
+A selects A/B, F is the lower side key (SK1), S the blue centre key (SK2).
+Digits, star, number sign and the up/down arrows complete the 20 controls.
+Pause and step inspect execution. Reset restores the initial display and pauses.
+The knob and both PTT paddles are inert.
+
+Only exact NRFB v0.04 and NRF v0.27 raw app.bin images are accepted.
+The [stock profile](uv5rmini_emu/radio.py) checks SHA-256 before running.
+Update containers (.ufw), full dumps, patches, v0.05, MM9PDY, Open-UV5R-Mini
+and separate app modules are unsupported here. No acquisition or conversion
+is performed. A matching filename or visible version alone is insufficient.
+
+This emulator runs trusted local code. It is not a security sandbox.
+Flash, channels, calibration and fonts are simulated. There is no hardware,
+cable or RF connection. The viewer stops on modeled transmit activity,
+protected external writes or internal writes outside the VM region.
+The boot ROM and loader are approximated. A stock-only breakpoint models a
+successful loader handoff about five seconds after reset. It increments
+`Radio.check_skips` without editing the image. Timing, signals, fonts,
+display orientation and loader behaviour are approximations.
+
+## Develop and install
+
+The former `pi32v2_emu.Mini` import is now `from uv5rmini_emu import Mini`.
+The board and demo modules are `uv5rmini_emu.mini` and
+`uv5rmini_emu.viewer_mini`. Run `make demo-mini` here for the one-shot example.
+
+The [dependency pin](uv5rmini_emu/dependency.json) records the generic commit,
+tree, archive digest and source hashes. You can also pass the reviewed
+generic source archive to prepare.py. Archive bytes depend on Python and zlib.
+Use the checkout path for cross-version preparation. Keep both source trees
+and the build cache trusted and stationary. For an isolated installation,
+from a fresh virtual environment with pip, setuptools >=65 and wheel provisioned,
+run the following in the prepared checkout.
+
+```sh
+python -m pip install --no-index --no-deps --no-build-isolation ../mini-core .
+make check-dist
+```
+
+The installed commands work outside the checkout. The desktop still needs
+access to the GTK bindings. The source preview in dist/ contains only the
+companion and its tests. `make check-dist` rebuilds it, checks the reviewed
+inventory and exercises both the unpacked sources and an isolated package
+installation with the verified generic dependency. See [notices](NOTICE.md).
