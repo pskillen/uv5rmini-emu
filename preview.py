@@ -23,8 +23,10 @@ README.md
 examples/mini.py
 prepare.py
 pyproject.toml
+tests/node_reader.py
 tests/run.py
 tests/test_buses.py
+tests/test_import.py
 tests/test_mini.py
 tests/test_open.py
 tests/test_profile.py
@@ -40,6 +42,7 @@ uv5rmini_emu/keypad.py
 uv5rmini_emu/layouts.py
 uv5rmini_emu/mini.jpg
 uv5rmini_emu/mini.py
+uv5rmini_emu/open_import.py
 uv5rmini_emu/radio.py
 uv5rmini_emu/rf.py
 uv5rmini_emu/shared_model.py
