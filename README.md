@@ -43,7 +43,7 @@ Digits, star, number sign and the up/down arrows complete the 20 controls.
 Pause and step inspect execution. Reset restores the initial display and pauses.
 The knob and both PTT paddles are inert.
 
-Only exact NRFB v0.04 and NRF v0.27 raw app.bin images are accepted.
+The default stock viewer accepts only exact NRFB v0.04 and NRF v0.27 raw app.bin images.
 The [stock profile](uv5rmini_emu/radio.py) checks SHA-256 before running.
 Update containers (.ufw), full dumps, patches, v0.05, MM9PDY, Open-UV5R-Mini
 and separate app modules are unsupported here. No acquisition or conversion
@@ -133,10 +133,38 @@ It checks the reader's validation result and the application hash before
 boot. It never connects to a radio, downloads a tool or writes out firmware.
 Stock updates, modified files and other builds are rejected.
 
+## Run MM9PDY Mini 1.1.2
+
+Use an exact [local import](#check-a-local-mm9pdy-mini-112-import) from
+the table below. The panel accepts an original stock and patch pair, a
+completed update, or the raw application. For example, with NRF v0.27:
+
+```sh
+python3 -m uv5rmini_emu.viewer --mm9pdy stock.ufw --patch uv5rmini-fw-1.1.2-nrf-v0.27-hw1.7.patch.json --open-tools ufw.js
+python3 -m uv5rmini_emu.viewer --mm9pdy completed.ufw --open-tools ufw.js
+python3 -m uv5rmini_emu.viewer --mm9pdy app.bin
+```
+
+Allow several seconds for startup. From the home screen press M, Up
+three times, then M. Check the two small lines under Hardware in Radio
+Info for **MM9PDY mod** and the release name. Press Escape twice, then
+Up to change from channel 1 to channel 2. Reset restores the initial
+post-boot screen and pauses. Add `--check` to test those steps and the
+complete Radio Info display without GTK.
+
+These three builds use the simulated storage and ROM helpers for their
+respective Mini bases. Each reaches the base's late loader check and
+would otherwise stop responding on this synthetic board. Only after
+verifying the release and its matching application, the emulator models
+one successful loader handoff at that check. It removes the breakpoint
+before the panel opens and leaves the application bytes intact. No
+hardware, update loader or actual transmission is involved. The tests
+cover basic navigation on demo channels.
+
 ## Check a local MM9PDY Mini 1.1.2 import
 
-This command verifies the application in memory, then exits. It does
-not boot the modified firmware, save a patched file or access a radio.
+The separate import command verifies the application in memory, then
+exits without booting firmware, saving a patched file or accessing a radio.
 
 Use an original stock `.ufw` you are authorized to use and the matching
 unchanged [MM9PDY release patch](https://github.com/pskillen/mm9pdy-firmware/tree/4ed09548074734cd2eba4a71f6f28a229b92db14/releases/baofeng-uv5rmini).

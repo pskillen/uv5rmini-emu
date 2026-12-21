@@ -29,6 +29,7 @@ tests/test_buses.py
 tests/test_import.py
 tests/test_mini.py
 tests/test_mm9pdy.py
+tests/test_mod_viewer.py
 tests/test_open.py
 tests/test_profile.py
 tests/test_raw.py

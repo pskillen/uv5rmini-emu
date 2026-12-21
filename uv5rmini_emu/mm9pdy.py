@@ -135,6 +135,45 @@ def read(path, patch=None, tools=None):
     raise ValueError("expected an exact MM9PDY 1.1.2 Mini update or raw application")
 
 
+def boot(guest):
+    """Cold boot an exact MM9PDY 1.1.2 application on a fresh synthetic board."""
+    from . import board, demo_spi, layouts, radio
+
+    app = bytes(guest.app)
+    digest = sha256(app).hexdigest()
+    pin = next((r for r in RELEASES if r.base == guest.base and r.app_size == len(app)
+                and r.app_hash == digest), None)
+    if pin is None:
+        raise ValueError("expected a verified MM9PDY 1.1.2 application and matching base")
+    build = next(b for b in radio.BUILDS if b.name == pin.base)
+    layout = layouts.synthetic(pin.base == "nrf-v0.27")
+    h = board.boot_harness(app, int_flash=layout.image, ext_flash=demo_spi.build())
+    layouts.attach(h, layout, app)
+    h.profile = ("mm9pdy-1.1.2", pin.base, digest, layout.digest)
+    device = radio.Radio(h, build, layout, app)
+
+    # All three verified releases retain the base's late loader check. Model
+    # a successful synthetic handoff once, before the viewer takes a snapshot.
+    # This hook is local to this cold boot. The stock recognizer stays strict.
+    def handoff(machine):
+        machine.del_breakpoint(build.check_hang)
+        return device._skip_check(machine)
+
+    h.add_breakpoint(build.check_hang, handoff)
+    device.run(radio.BOOT_STEPS)
+    device.check_safe()
+    device.run_ms(radio.BOOT_SETTLE_MS)
+    device.check_safe()
+    for _ in range(60):
+        if device.check_skips:
+            break
+        device.run_ms(100)
+        device.check_safe()
+    if device.check_skips != 1 or build.check_hang in h.breakpoints:
+        raise radio.RadioFault("MM9PDY synthetic loader handoff did not complete")
+    return device
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("image", type=Path, help="stock .ufw with --patch, or existing MM9PDY .ufw or app.bin")
