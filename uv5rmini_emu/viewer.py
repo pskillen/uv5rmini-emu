@@ -206,7 +206,9 @@ class RawSession(Panel):
 
 
 class OpenSession(RawSession):
-    quantum = Panel.quantum
+    # Long Open callbacks can keep the GTK timer continuously ready and
+    # starve lower-priority redraws. Bound work even when the clock lags.
+    quantum = 2 * keypad.MS
 
     def __init__(self, data, skin, *, flash=None):
         self._flash = flash

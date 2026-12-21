@@ -148,7 +148,8 @@ python3 -m uv5rmini_emu.viewer --open /path/to/firmware.bin --check
 Wait for the two frequency rows. Press M for Menu, Down to move from
 Channel to Scan, then Escape to return. The headless check compares those
 four LCD frames and reproduces the first frame after a cold reset.
-Execution can be slower than a real radio. Hold a key briefly if needed.
+The panel limits each turn to two simulated milliseconds to leave time for
+redrawing. Allow several seconds for startup and hold a key briefly if needed.
 
 The viewer identifies these exact raw builds by SHA-256.
 
