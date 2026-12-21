@@ -43,6 +43,8 @@ def build(output, core, commit, epoch, revision):
     output.mkdir(parents=True, exist_ok=False)
     env = dict(PATH="/usr/bin:/bin", LC_ALL="C.UTF-8", SOURCE_DATE_EPOCH=str(epoch))
     with tempfile.TemporaryDirectory() as tmp:
+        # The build container can run under a host UID with no passwd entry.
+        env["HOME"] = tmp
         root = Path(tmp) / NAME
         lib = root / "usr/lib" / NAME
         doc = root / "usr/share/doc" / NAME
