@@ -29,6 +29,14 @@ class Open(TestCase):
         self.pin.start()
         self.addCleanup(self.pin.stop)
 
+    def test_panel_tick_leaves_time_for_repaint(self):
+        session = viewer.OpenSession(self.data, None)
+        control = viewer.viewer.Controller(session)
+        control.resume(1.0)
+        control.tick(1.1)
+        self.assertGreater(session.h.now, 0)
+        self.assertLessEqual(session.h.now, 2 * viewer.keypad.MS)
+
     def test_identity(self):
         with self.assertRaisesRegex(ValueError, "Open"):
             viewer.OpenSession(self.data + b"x", None)

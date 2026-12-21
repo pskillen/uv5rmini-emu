@@ -30,6 +30,7 @@ tests/test_calc.py
 tests/test_calc_slot.py
 tests/test_catalogue.py
 tests/test_import.py
+tests/test_launcher.py
 tests/test_mini.py
 tests/test_mm9pdy.py
 tests/test_mod_viewer.py
@@ -47,7 +48,9 @@ uv5rmini_emu/demo_codeplug.toml
 uv5rmini_emu/demo_font.py
 uv5rmini_emu/demo_spi.py
 uv5rmini_emu/dependency.json
+uv5rmini_emu/desktop.py
 uv5rmini_emu/keypad.py
+uv5rmini_emu/launcher.py
 uv5rmini_emu/layouts.py
 uv5rmini_emu/mini.jpg
 uv5rmini_emu/mini.py

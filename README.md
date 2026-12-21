@@ -26,6 +26,35 @@ executes a short program that samples the keypad and draws via SPI.
 For desktop use on Ubuntu install gir1.2-gtk-4.0, gir1.2-gdkpixbuf-2.0,
 python3-gi and python3-gi-cairo. Tests and headless checks work without them.
 
+## Open the desktop launcher
+
+After preparation, run `make desktop` or `python3 -m uv5rmini_emu.desktop`
+in the same Python environment. **Try demo** needs no firmware. Hold Up
+to turn the square green, then close the panel to return.
+
+1. Choose Open, stock or MM9PDY. Click **Choose firmware** or drop a local
+   file on the button. Open and MM9PDY updates need Node.js and the
+   [verified reader](#import-an-open-update-file) linked from the launcher. For an
+   original MM9PDY base update, select the matching patch JSON too.
+2. Leave the radio name blank for a temporary session, type a new name
+   or pick an existing one. **Check files** verifies the profile, shows
+   the variant and lists installed Open apps for a named radio. Reopen
+   with the same firmware and profile each time.
+3. Choose **Open radio**. Close the panel to save a named radio and return.
+   **Restore previous** opens the prior generation. A clean close keeps it.
+   Experimental mode requires explicit trust and only checks raw input
+   format and size. It always uses temporary storage.
+4. For a named Open radio, expand **Open apps and local catalogue**.
+   Choose CALC or ANTENNA. **Install** and **Update** need a matching
+   [compiled app](#run-calc-and-antenna-on-an-open-radio). **Launch** and
+   **Remove** use the installed copy. The optional catalogue reads local
+   manifests and labels tested versions. It does not build or fetch files.
+
+The launcher starts a separate local process for each operation. The
+spinner stays active during guest boots, app checks and panel sessions.
+Close the radio panel before closing the launcher. The emulator never
+connects to a physical radio or changes your input files.
+
 ## Keep a named radio on Linux
 
 Add `--radio` and a name to any verified stock, Open or MM9PDY panel
@@ -119,7 +148,8 @@ python3 -m uv5rmini_emu.viewer --open /path/to/firmware.bin --check
 Wait for the two frequency rows. Press M for Menu, Down to move from
 Channel to Scan, then Escape to return. The headless check compares those
 four LCD frames and reproduces the first frame after a cold reset.
-Execution can be slower than a real radio. Hold a key briefly if needed.
+The panel limits each turn to two simulated milliseconds to leave time for
+redrawing. Allow several seconds for startup and hold a key briefly if needed.
 
 The viewer identifies these exact raw builds by SHA-256.
 

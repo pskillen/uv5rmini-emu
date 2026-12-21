@@ -18,18 +18,49 @@ OPEN_SCHEMA = b"MINI-NOR-4\0"
 DIR = os.O_DIRECTORY | os.O_NOFOLLOW | os.O_RDONLY
 
 
+NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}")
+
+
+def names():
+    """List candidate names only. Actual opens still check identity and lock."""
+    try:
+        fd = _directory(None)
+    except FileNotFoundError:
+        return []
+    try:
+        with os.scandir(fd) as entries:
+            result = []
+            for item in entries:
+                if NAME.fullmatch(item.name) and item.is_dir(follow_symlinks=False):
+                    child = os.open(item.name, DIR, dir_fd=fd)
+                    try:
+                        if stat.S_ISREG(os.stat("current", dir_fd=child, follow_symlinks=False).st_mode):
+                            result.append(item.name)
+                    except FileNotFoundError:
+                        pass
+                    finally:
+                        os.close(child)
+            return sorted(result)
+    finally:
+        os.close(fd)
+
+
 def _directory(name):
     root = Path(os.getenv("XDG_STATE_HOME") or Path.home() / ".local/state")
     if not root.is_absolute() or ".." in root.parts:
         raise ValueError("expected an absolute state directory without parent traversal")
     fd = os.open("/", DIR)
     try:
-        for part in (*root.parts[1:], "uv5rmini-emu", "radios", name):
-            try:
-                os.mkdir(part, 0o700, dir_fd=fd)
-                os.fsync(fd)
-            except FileExistsError:
-                pass
+        parts = (*root.parts[1:], "uv5rmini-emu", "radios")
+        if name is not None:
+            parts += (name,)
+        for part in parts:
+            if name is not None:
+                try:
+                    os.mkdir(part, 0o700, dir_fd=fd)
+                    os.fsync(fd)
+                except FileExistsError:
+                    pass
             child = os.open(part, DIR, dir_fd=fd)
             os.close(fd)
             fd = child
@@ -197,7 +228,7 @@ class _Store:
 @contextmanager
 def open_radio(name, mode, app, *, factory=False, restore=False):
     """Hold one exclusive Linux directory lock for the full session."""
-    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}", name):
+    if not NAME.fullmatch(name):
         raise ValueError("radio names use 1–64 letters, digits, underscores or dashes, starting with a letter or digit")
     if factory and restore:
         raise ValueError("choose factory reset or restore")
