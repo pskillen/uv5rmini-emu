@@ -5,12 +5,31 @@ from types import ModuleType
 import unittest
 from unittest.mock import patch
 
+from pi32v2_emu import Plain
 from pi32v2_emu.encoding import enc
 from pi32v2_emu.viewer import Frame
 from uv5rmini_emu import board, demo_spi, keypad, layouts, radio, verify_dependency, viewer
 
 
 class Profile(unittest.TestCase):
+    def test_loader_devices(self):
+        class Identity(Plain):
+            def apply(self, data):
+                return data
+
+        h = board.models.Harness()
+        h.map_ram(board.RAM, board.RAM_SIZE, alias=(board.IRAM,))
+        flash = board.erased(board.INT_FLASH_SIZE)
+        p33, gpio, nor, spi, uart = board.loader_devices(
+            h, flash, efuse=bytes(32), reset=lambda value: None,
+            guard=lambda *args: None, transform=Identity())
+        self.assertEqual((p33.base, gpio.base, spi.base, uart.base),
+                         (board.P33, board.GPIO, board.SPI0, board.UART0 + 0x100))
+        self.assertIs(nor.data, flash)
+        self.assertEqual(spi.slaves, [nor])
+        self.assertIs(h.on_fault, board.rom_fault)
+        self.assertTrue(h.idle_skip)
+
     def test_panel(self):
         self.assertEqual(sha256(viewer.ART.read_bytes()).hexdigest(), viewer.ART_SHA256)
         skin = viewer.panel(Frame(1024, 1536, bytes(1024*1536*3)))

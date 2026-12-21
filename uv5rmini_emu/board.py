@@ -2,7 +2,7 @@
 import os
 import struct
 
-from pi32v2_emu import emu
+from pi32v2_emu import buses, emu
 from pi32v2_emu.encoding import enc
 from . import shared_model as models
 
@@ -208,18 +208,39 @@ def delay_loops(app):
     return out
 
 
-def boot_harness(app, log=None, steps_per_count=1, int_flash=None, ext_flash=None, uart1_rx=False, native=None):
+class ReadOnlyNor(buses.SpiNor):
+    """Disarm write-enable before a program or erase can change storage."""
+    denied = False
+
+    def xfer(self, b):
+        if self.selected and not self.cmd and self.wel and b in (0x02, 0x81, 0x20, 0x52, 0xD8, 0x60, 0xC7):
+            self.denied = True
+            self.wel = 0
+        if len(self.cmd) >= len(self.data) + 5:
+            raise ValueError("oversized NOR transaction")
+        return super().xfer(b)
+
+
+def boot_harness(app, log=None, steps_per_count=1, int_flash=None, ext_flash=None, uart1_rx=False, native=None, *, raw=False):
     """A Harness at app_entry with the board's models (module docstring); plain read-back registers record their
     accesses in log, when it is a list. native picks the models served in the core (native_features; a log needs
     the Python callbacks, so it forces none); the set is h.native. The models are reachable as h.gpio, h.adc, h.spi0, h.spi1, h.int_flash,
     h.ext_flash and h.lcd. Interrupts are on and idle skips to the next timer event. With uart1_rx, UART1 (the
     K-plug's UART in "UPDATE..." mode) is a models.JlUartRx, which also receives; the stock board's is transmit
-    only."""
+    only. With raw=True start at APP with reset registers and no loader, ROM hooks or loop shortcuts."""
     h = models.Harness()
     h.native = frozenset() if log is not None else native_features(native)
     h.map_ram(RAM, RAM_SIZE, alias=(IRAM,))
     h.map_rom(FLASH, bytes(FLASH_SIZE))
-    reset_boot(h.core, app, loader_args=True)
+    if raw:
+        h.profile = "raw-v1"
+        h.native = h.native - {"ff"}
+        h.core.reset()
+        h.core.poke(FLASH, erased(FLASH_SIZE))
+        h.core.poke(APP, app)
+        h.core.pc = APP
+    else:
+        reset_boot(h.core, app, loader_args=True)
     h.add_device(TIMER0, 0x10, models.JlTimer(steps_per_count))
     h.add_device(TIMER1, 0x10, models.JlTimer(steps_per_count, irq=IRQ_TIMER1))
     h.core_regs = h.add_device(CORE, 0x200, models.CoreRegs(log))
@@ -236,8 +257,9 @@ def boot_harness(app, log=None, steps_per_count=1, int_flash=None, ext_flash=Non
     h.gpio.inputs.update(IDLE_INPUTS)
     h.rf = models.RfChip(h.gpio)
     h.keypad = models.Keypad(h.gpio)
-    h.int_flash = models.SpiNor(bytearray(int_flash) if int_flash is not None else erased(INT_FLASH_SIZE), INT_JEDEC)
-    h.ext_flash = models.SpiNor(bytearray(ext_flash) if ext_flash is not None else erased(EXT_FLASH_SIZE), EXT_JEDEC)
+    nor = ReadOnlyNor if raw else models.SpiNor
+    h.int_flash = nor(bytearray(int_flash) if int_flash is not None else erased(INT_FLASH_SIZE), INT_JEDEC)
+    h.ext_flash = nor(bytearray(ext_flash) if ext_flash is not None else erased(EXT_FLASH_SIZE), EXT_JEDEC)
     h.lcd = models.Lcd()
     h.lcd.dc(0)                  # follows P33 port R, which starts at 0
     h.p33 = h.add_device(P33, 0x100, models.JlP33(log))
@@ -267,7 +289,8 @@ def boot_harness(app, log=None, steps_per_count=1, int_flash=None, ext_flash=Non
     h.enable_irq(VECTORS, SWI_BASE)
     h.core.code_alias(RAM, RAM_SIZE, IRAM)
     h.idle_skip = True
-    h.on_fault = rom_fault
+    if not raw:
+        h.on_fault = rom_fault
     return h
 
 

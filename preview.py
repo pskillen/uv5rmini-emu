@@ -27,6 +27,7 @@ tests/run.py
 tests/test_buses.py
 tests/test_mini.py
 tests/test_profile.py
+tests/test_raw.py
 tests/test_viewer.py
 uv5rmini_emu/__init__.py
 uv5rmini_emu/board.py

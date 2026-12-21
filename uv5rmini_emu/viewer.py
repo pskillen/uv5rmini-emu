@@ -4,7 +4,7 @@ from hashlib import sha256
 from pathlib import Path
 
 from pi32v2_emu import viewer, viewer_gtk
-from . import radio, keypad, verify_dependency
+from . import board, radio, keypad, verify_dependency
 
 verify_dependency((viewer.Controller.tick, "viewer"), (viewer_gtk.show, "viewer_gtk"))
 
@@ -58,10 +58,27 @@ def artwork():
     return panel(viewer.Frame(image.get_width(), image.get_height(), bytes(image.get_pixels())))
 
 
-class MiniRadio:
+class Panel:
     rate = 1000 * keypad.MS
     quantum = 16 * keypad.MS
     keys = tuple(tuple(viewer.Key(k, LABELS.get(k, k), SHORTCUTS.get(k, k)) for k in row) for row in ROWS)
+
+    def set_key(self, key, down):
+        if key not in keypad.KEYS or type(down) is not bool:
+            raise ValueError("expected a Mini matrix key and a boolean level")
+        if down and not self._safe():
+            return
+        self.h.keypad.set(key, down)
+
+    def frame(self):
+        lcd = self.h.lcd
+        return viewer.Frame(lcd.W, lcd.H, b"".join(lcd.rgb()))
+
+
+class MiniRadio(Panel):
+    @property
+    def h(self):
+        return self.device.h
 
     def __init__(self, device, skin):
         self.device = device
@@ -76,21 +93,11 @@ class MiniRadio:
             raise radio.UnsafeAction(self.failure)
         try:
             self.device.check_safe()
+            return True
         except radio.UnsafeAction as exc:
             self.failure = str(exc)
             self.device.h.keypad.up()
             raise
-
-    def set_key(self, key, down):
-        if key not in keypad.KEYS or type(down) is not bool:
-            raise ValueError("expected a Mini matrix key and a boolean level")
-        if down:
-            self._safe()
-        self.device.h.keypad.set(key, down)
-
-    def frame(self):
-        lcd = self.device.h.lcd
-        return viewer.Frame(lcd.W, lcd.H, b"".join(lcd.rgb()))
 
     def advance(self, max_steps, max_counts):
         if not all(type(n) is int and 0 < n <= self.quantum for n in (max_steps, max_counts)):
@@ -112,6 +119,95 @@ class MiniRadio:
     def close(self):
         self.device.h.keypad.up()
         self._safe()
+
+
+MAX_RAW = board.FLASH + board.FLASH_SIZE - board.APP
+
+
+def raw(path):
+    if path.suffix.lower() in {".ufw", ".elf", ".zip", ".json"}:
+        raise ValueError("expected a raw application, not an update, executable container or patch")
+    with path.open("rb") as stream:
+        data = stream.read(MAX_RAW + 1)
+    if data.startswith((b"\x7fELF", b"PK\x03\x04")):
+        raise ValueError("expected a raw application, found ELF or ZIP")
+    if not 2 <= len(data) <= MAX_RAW:
+        raise ValueError(f"expected 2 to {MAX_RAW} raw application bytes")
+    return data
+
+
+class RawSession(Panel):
+    """A cold board without a stock Radio, layout, text hooks or loader state."""
+    name = "UV-5R Mini · Experimental raw"
+    quantum = 4096
+
+    def __init__(self, data, skin):
+        self.data = bytes(data)
+        self.skin = skin
+        self._boot()
+
+    def _boot(self):
+        self.h = board.boot_harness(self.data, raw=True)
+        self.reason = ""
+
+    def _safe(self):
+        if self.reason:
+            return False
+        h = self.h
+        if h.rf.tx_writes:
+            self.stop("modeled TX")
+        elif h.int_flash.denied or h.int_flash.writes:
+            self.stop("internal NOR write")
+        elif h.ext_flash.denied or h.ext_flash.writes:
+            self.stop("external NOR write")
+        return not self.reason
+
+    def stop(self, reason):
+        self.h.keypad.up()
+        self.reason = f"{reason} at 0x{self.h.pc:08x}"
+
+    def advance(self, max_steps, max_counts):
+        if not all(type(n) is int and 0 < n <= self.quantum for n in (max_steps, max_counts)):
+            raise ValueError("invalid viewer quantum")
+        if not self._safe():
+            return viewer.Advance(0, 0, self.reason)
+        h = self.h
+        start = h.now
+        before = h.core.steps
+        try:
+            steps, reason = h.run(max_steps, until=start + max_counts)
+        except (RuntimeError, ValueError) as exc:
+            if self._safe():
+                self.stop("model error")
+                self.reason += "\n" + str(exc)[:96]
+            return viewer.Advance(h.core.steps - before, h.now - start, self.reason)
+        if self._safe() and reason not in ("steps", "time"):
+            self.stop(reason)
+            if reason == "fault":
+                self.reason += "\n" + (str(h.core.mmio_error or h.error)[:96])
+        return viewer.Advance(steps, h.now - start, self.reason or "budget")
+
+    def reset(self):
+        self.close()
+        self._boot()
+
+    def close(self):
+        self.h.keypad.up()
+
+
+def run_raw(data, check):
+    session = RawSession(data, None if check else artwork())
+    try:
+        if not check:
+            viewer_gtk.show(session)
+            return
+        result = session.advance(session.quantum, session.quantum)
+        if session.reason:
+            raise RuntimeError(session.reason)
+        print(f"{session.name}: limit reached after {result.steps} steps, "
+              f"{result.counts} counts, PC 0x{session.h.pc:08x}")
+    finally:
+        session.close()
 
 
 def run(device, check=False):
@@ -139,12 +235,16 @@ def run(device, check=False):
 
 
 def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("app", type=Path, help="trusted stock v0.04 or v0.27 app.bin")
-    parser.add_argument("--check", action="store_true", help="test navigation and reset without GTK")
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
+    parser.add_argument("app", type=Path, help="trusted local Mini app.bin")
+    parser.add_argument("--experimental", action="store_true", help="run trusted raw code without stock boot support")
+    parser.add_argument("--check", action="store_true", help="headless stock navigation test or one experimental time slice")
     args = parser.parse_args()
     try:
-        run(radio.boot(stock(args.app)), args.check)
+        if args.experimental:
+            run_raw(raw(args.app), args.check)
+        else:
+            run(radio.boot(stock(args.app)), args.check)
     except (OSError, ValueError, RuntimeError, radio.UnsafeAction, radio.RadioFault) as exc:
         raise SystemExit(f"Mini viewer: {exc}") from exc
 
