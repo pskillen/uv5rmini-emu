@@ -58,6 +58,34 @@ successful loader handoff about five seconds after reset. It increments
 `Radio.check_skips` without editing the image. Timing, signals, fonts,
 display orientation and loader behaviour are approximations.
 
+## Experiment with a trusted raw application
+
+For developers with their own PI32v2 Mini code, opt in explicitly. The
+normal viewer still requires one of the two exact stock applications.
+
+```sh
+python3 -m uv5rmini_emu.viewer --experimental /path/to/app.bin --check
+python3 -m uv5rmini_emu.viewer --experimental /path/to/app.bin
+```
+
+Supply flat application bytes (2 to 1,048,320 bytes) linked at 0x01e00100.
+The loader rejects common container names and ELF/ZIP headers. It cannot
+recognize every renamed or invalid file. Use only code you trust. This
+mode provides no isolation from the host.
+
+Execution begins directly at that address with reset registers, clear RAM,
+erased virtual storage and no loader arguments, stock handoff, ROM helpers,
+text hooks or counted-loop shortcuts. NOR program and erase are blocked.
+Modeled transmit activity stops the session. Reset discards all state and
+pauses at entry. No storage is saved.
+
+The headless check runs at most 4,096 instructions and 4,096 clock counts.
+Reaching that limit reports the program counter and says nothing about
+whether the program boots. The panel keeps running in bounded slices until
+paused or stopped. A fault shows the stop location, even with a blank LCD.
+Code that needs a loader, writable flash or unmodeled peripherals may fail
+or wait indefinitely. No additional firmware versions are verified here.
+
 ## Develop and install
 
 The former `pi32v2_emu.Mini` import is now `from uv5rmini_emu import Mini`.
