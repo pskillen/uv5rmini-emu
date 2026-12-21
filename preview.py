@@ -27,6 +27,7 @@ tests/node_reader.py
 tests/run.py
 tests/test_buses.py
 tests/test_calc.py
+tests/test_calc_slot.py
 tests/test_import.py
 tests/test_mini.py
 tests/test_mm9pdy.py
@@ -39,6 +40,7 @@ tests/test_viewer.py
 uv5rmini_emu/__init__.py
 uv5rmini_emu/board.py
 uv5rmini_emu/calc.py
+uv5rmini_emu/calc_slot.py
 uv5rmini_emu/demo_codeplug.toml
 uv5rmini_emu/demo_font.py
 uv5rmini_emu/demo_spi.py

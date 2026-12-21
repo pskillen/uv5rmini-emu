@@ -6,7 +6,7 @@ from pathlib import Path
 from struct import unpack_from
 from zlib import crc32
 
-from . import board, keypad, open_import
+from . import board, calc_slot, keypad, open_import
 
 SIZE = 4192
 CRC = 0xB88C36D2
@@ -29,7 +29,9 @@ def _run(h, ms):
         _, reason = h.run(480000, until=min(end, before + 480000))
         if reason not in ("time", "steps") or h.now <= before:
             raise RuntimeError(f"guest stopped at {h.pc:#x} ({reason})")
-        if h.rf.tx_writes or h.int_flash.denied or h.int_flash.writes or h.ext_flash.denied:
+        internal = h.int_flash
+        if (h.rf.tx_writes or internal.denied or h.ext_flash.denied
+                or (internal.writes and not isinstance(internal, calc_slot.Slot))):
             raise RuntimeError(f"blocked transmit or flash operation at {h.pc:#x}")
 
 
@@ -60,7 +62,7 @@ def _inventory(h, installed):
         raise RuntimeError("unexpected guest API or app inventory")
 
 
-def check(app, module):
+def check(app, module, *, launch=False):
     """Send the module through guest UART DMA. Reboot from the resulting NOR."""
     validate(module)
     h = board.boot_harness(app, open_mini=True, uart1_rx=True, calc_install=True)
@@ -69,12 +71,7 @@ def check(app, module):
     if _send(h, b"ask 0 1 CALC"):
         raise RuntimeError("unexpected install prompt response")
     _run(h, 150)
-    h.keypad.down("MENU")
-    try:
-        _run(h, 150)
-    finally:
-        h.keypad.up()
-    _run(h, 200)
+    _press(h, "MENU", after=200)
     if _send(h, b"state") != [b"@up go"]:
         raise RuntimeError("guest did not approve CALC")
     if _send(h, f"xmod {SIZE:x} {CRC:x}".encode()):
@@ -90,11 +87,73 @@ def check(app, module):
     if h.ext_flash.data[0x101100:0x101100 + SIZE] != module:
         raise RuntimeError("installed CALC does not match input")
 
-    cold = board.boot_harness(app, open_mini=True, uart1_rx=True)
+    cold = board.boot_harness(app, open_mini=True, uart1_rx=True, calc_run=launch)
     cold.ext_flash.data[:] = h.ext_flash.data
     _run(cold, 3000)
     _inventory(cold, True)
-    return cold
+    if not launch:
+        return cold
+    _open(cold)
+    if tuple(cold.int_flash.writes) != calc_slot.WRITES:
+        raise RuntimeError("incomplete CALC run slot")
+    for key in ("2", "UP", "3", "MENU"):
+        _press(cold, key)
+    if _screen(cold) != "42418b15564655d8e3ed4868462e89799826e94cb7bc96c6466499d837ff1b35":
+        raise RuntimeError("CALC did not display 5 after 2 + 3")
+
+    again = board.boot_harness(app, open_mini=True, calc_run=True)
+    again.ext_flash.data[:] = cold.ext_flash.data
+    again.int_flash.restore_cache(cold.int_flash)
+    _run(again, 3000)
+    _open(again)
+    if again.int_flash.writes:
+        raise RuntimeError("CALC was rewritten on reboot")
+    return again
+
+
+def _press(h, key, after=240):
+    h.keypad.down(key)
+    try:
+        _run(h, 150)
+    finally:
+        h.keypad.up()
+    _run(h, after)
+
+
+def _screen(h):
+    return sha256(b"".join(h.lcd.rgb())).hexdigest()
+
+
+def _open(h):
+    # MENU > APPS > CALC on the two pinned builds with a single shelf app.
+    for key in ("MENU", "DOWN", "DOWN", "DOWN", "MENU", "DOWN", "DOWN", "DOWN", "MENU"):
+        _press(h, key)
+    _run(h, 800)
+    if _screen(h) != "243dd5d818760958766ec5f3c163cad2b234df02c91ae172dd3c645c239a467f":
+        raise RuntimeError("expected the CALC screen with a zero")
+
+
+def _play(h):
+    from . import viewer
+
+    class Panel(viewer.OpenSession):
+        def __init__(self):
+            self.h = h
+            self.skin = viewer.artwork()
+            self.name = f"Open {h.variant} · CALC 1.0 · temporary"
+            self.reason = ""
+            self.initial = h.snapshot()
+
+        def reset(self):
+            self.close()
+            if self._safe():
+                self.h.restore(self.initial)
+
+    panel = Panel()
+    try:
+        viewer.viewer_gtk.show(panel)
+    finally:
+        panel.close()
 
 
 def main():
@@ -102,16 +161,26 @@ def main():
     parser.add_argument("firmware", type=Path)
     parser.add_argument("module", type=Path)
     parser.add_argument("--open-tools", type=Path)
+    parser.add_argument("--launch", action="store_true", help="calculate 2 + 3 and relaunch from cache after reboot")
+    parser.add_argument("--play", action="store_true", help="run the launch check, then open the calculator panel")
     args = parser.parse_args()
     try:
         if not args.module.is_file():
             raise ValueError("select a local CALC module")
         with args.module.open("rb") as stream:
             module = stream.read(SIZE + 1)
-        cold = check(open_import.read(args.firmware, args.open_tools), module)
+        if args.play:
+            print("Installing and checking CALC before opening the panel. This may take a minute.", flush=True)
+        cold = check(open_import.read(args.firmware, args.open_tools), module, launch=args.launch or args.play)
+        if args.launch or args.play:
+            print(f"Open {cold.variant} CALC 1.0 displayed 2 + 3 = 5 and reopened from cache after reboot. "
+                  "Temporary check only.")
+            if args.play:
+                _play(cold)
+        else:
+            print(f"Open {cold.variant} listed CALC 1.0 after install and cold boot. Temporary check only, app not run.")
     except (ValueError, RuntimeError, OSError) as exc:
         parser.error(str(exc))
-    print(f"Open {cold.variant} listed CALC 1.0 after install and cold boot. Temporary check only, app not run.")
 
 
 if __name__ == "__main__":

@@ -145,14 +145,13 @@ Missing calibration can cause a warning or empty battery indicator.
 Boot and basic navigation were tested. App installation, firmware updates,
 RF, Bluetooth and audio operation are outside this check.
 
-### Check a CALC install on a temporary Open radio
+### Run CALC on a temporary Open radio
 
 This developer check exercises the Open updater over a simulated cable.
 It presses MENU on the virtual keypad, sends one app, checks the guest's
 inventory, then cold boots with the same virtual flash and checks again.
 It takes no action on a physical radio. Closing the check discards the
-installation. **CALC does not run yet.** The guest reports FLASH MAP
-when it tries to load the installed app into executable flash.
+installation. Add `--play` to open the calculator in the desktop panel.
 
 Use your own trusted local builds. The check accepts the exact Open
 firmware above and one CALC 1.0 module. The tested module came from
@@ -178,13 +177,24 @@ Different app, compiler or system sources may produce a different file.
 From the emulator checkout run
 
 ```sh
-python3 -m uv5rmini_emu.calc /path/to/firmware.bin /path/to/calc.bin
+python3 -m uv5rmini_emu.calc /path/to/firmware.bin /path/to/calc.bin --play
 ```
 
-This command alone permits the first allocation on an empty external
-app shelf. It checks the API, module identity, guest acknowledgements,
-payload and inventory. Internal flash stays read-only. Other apps, updates,
-removal and saving the installation to a named radio are unsupported.
+Allow about a minute for installation and two virtual restarts. The
+calculator opens at zero. Try **2**, **Up** (plus), **3**, **Menu**
+(equals). The display should read **5**. Panel Reset returns to the
+opening calculator screen. Use `--launch` instead of `--play` for a
+headless check of that calculation and a second launch from cache.
+Omit both flags to stop after the inventory check.
+
+Only this command permits the first allocation on an empty app shelf.
+The launch modes additionally allow the guest to fill two unused
+internal flash sectors for CALC. The emulator runs the verified Open
+application's own storage routine in a separate CPU to model how the
+stored bytes correspond to executable memory. Completed writes update
+that memory immediately. It does not simulate cache delay. After reboot
+the cache is read-only. Other apps, updates, removal and saving the
+installation to a named radio are unsupported.
 The upstream app, compiler and SDK remain under their respective terms
 and are not included here.
 
