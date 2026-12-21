@@ -10,3 +10,4 @@ tmp/
 *.elf
 *.ufw
 *.pkl
+/pi32v2_emu/

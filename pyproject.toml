@@ -1,0 +1,17 @@
+[build-system]
+requires = ["setuptools>=65"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "uv5rmini-emu"
+version = "0.1.0.dev0"
+requires-python = ">=3.11"
+license = {file = "LICENSE"}
+readme = "README.md"
+dependencies = ["pi32v2-emu==0.1.0.dev0"]
+
+[tool.setuptools]
+packages = ["uv5rmini_emu"]
+
+[tool.setuptools.package-data]
+uv5rmini_emu = ["*.toml", "dependency.json", "mini.jpg"]

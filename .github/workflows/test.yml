@@ -1,0 +1,31 @@
+name: Mini
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        python: ['3.11', '3.12', '3.13', '3.14']
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - name: Provision offline build prerequisites
+        run: |
+          python -I -m pip install 'setuptools>=65' wheel
+          python -VV
+          python -I -m pip list
+          cc --version
+      - uses: actions/checkout@v4
+        with:
+          repository: pskillen/pi32v2-emu
+          ref: 5e05f64e66b2e6ed1bc9f9fe865c59d6f8f1415f
+          path: tmp/core
+          persist-credentials: false
+      - run: python -I prepare.py tmp/core
+      - run: make PYTHON=python check-dist
