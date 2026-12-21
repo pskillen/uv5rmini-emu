@@ -26,6 +26,50 @@ executes a short program that samples the keypad and draws via SPI.
 For desktop use on Ubuntu install gir1.2-gtk-4.0, gir1.2-gdkpixbuf-2.0,
 python3-gi and python3-gi-cairo. Tests and headless checks work without them.
 
+## Keep a named radio on Linux
+
+Add `--radio` and a name to any verified stock, Open or MM9PDY panel
+command. For example, open two independent Open radios with the same
+application:
+
+```sh
+python3 -m uv5rmini_emu.viewer --open firmware.bin --radio Home
+python3 -m uv5rmini_emu.viewer --open firmware.bin --radio Office
+```
+
+Press A to switch sides on Home. Wait for the guest to finish saving,
+then close the window. Run the first command again to cold boot Home with
+its own settings. Office keeps its own storage. Always supply the same
+profile and application when reopening a name. A verified update and
+its identical raw application can be used interchangeably.
+
+- **Reset** on the panel discards changes since opening the window, restores
+  the opening state and pauses. It does not erase the last disk save.
+- **Close and reopen** to save completed flash writes and reboot. Only
+  the guest's writable virtual flash survives. CPU, memory, pressed keys
+  and unfinished edits do not resume.
+- **Factory reset** starts with fresh demo storage. **Restore previous**
+  starts with the last backup, including after a damaged current save.
+  Both actions apply to an existing radio and save on clean close.
+
+```sh
+python3 -m uv5rmini_emu.viewer --open firmware.bin --radio Home --factory-reset
+python3 -m uv5rmini_emu.viewer --open firmware.bin --radio Home --restore-previous
+```
+
+Use 1–64 ASCII letters, digits, dashes or underscores, starting with a
+letter or digit. A radio can only be open once. State lives under
+`$XDG_STATE_HOME/uv5rmini-emu/radios` (normally
+`~/.local/state/uv5rmini-emu/radios`). Use a private local directory.
+The emulator keeps a current generation and one previous changed
+generation. It checks the schema, identity, byte count and checksum.
+Checksums detect damage but do not authenticate files from other people.
+The emulator never stores your firmware file there. Simulated settings
+can contain personal information.
+
+Without `--radio`, closing the panel discards all changes. Automated
+`--check` and experimental sessions always use disposable storage.
+
 ## Run a local stock image
 
 If you already have an authorized raw stock application file, use
@@ -91,10 +135,10 @@ and browser builds may produce different files. An identity mismatch stops
 before execution. The experimental mode below has no Open-specific setup.
 
 This profile starts the raw application directly and models its two
-additional timers. Internal flash is read-only. External flash starts blank
-and permits temporary page programming only for VFO and settings logs,
+additional timers. Internal flash is read-only. A new radio's external flash starts blank
+and permits page programming only for VFO and settings logs,
 radio name and mode records. Erase, other writes and modeled transmit
-activity stop the session. Reset or closing the window loses all changes.
+activity stop the session. Use a named radio to keep changes on close.
 Missing calibration can cause a warning or empty battery indicator.
 Boot and basic navigation were tested. App installation, firmware updates,
 RF, Bluetooth and audio operation are outside this check.
@@ -194,7 +238,7 @@ The importer checks byte counts and SHA-256 at each stage against the
 [three release records](uv5rmini_emu/mm9pdy.py). A stock input without
 a patch reports which patch it needs. The Python API `mm9pdy.read`
 accepts paths and returns the base name and verified application bytes
-for a virtual radio. Nothing is installed or persisted.
+for a virtual radio. The importer leaves no firmware files behind.
 
 ## Experiment with a trusted raw application
 

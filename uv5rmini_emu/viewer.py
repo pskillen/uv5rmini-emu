@@ -59,6 +59,7 @@ def artwork():
 
 
 class Panel:
+    stopped = False
     rate = 1000 * keypad.MS
     quantum = 16 * keypad.MS
     keys = tuple(tuple(viewer.Key(k, LABELS.get(k, k), SHORTCUTS.get(k, k)) for k in row) for row in ROWS)
@@ -109,6 +110,8 @@ class MiniRadio(Panel):
             steps, reason = h.run(max_steps, until=start + max_counts)
         finally:
             self._safe()
+        if reason not in ("steps", "time") or (not steps and h.now == start):
+            self.stopped = True
         return viewer.Advance(steps, h.now - start, "budget" if reason == "steps" else reason)
 
     def reset(self):
@@ -166,6 +169,7 @@ class RawSession(Panel):
         return bool(chip.writes)
 
     def stop(self, reason):
+        self.stopped = True
         self.h.keypad.up()
         self.reason = f"{reason} at 0x{self.h.pc:08x}"
 
@@ -201,8 +205,14 @@ class RawSession(Panel):
 class OpenSession(RawSession):
     quantum = Panel.quantum
 
+    def __init__(self, data, skin, *, flash=None):
+        self._flash = flash
+        super().__init__(data, skin)
+
     def _boot(self):
         self.h = board.boot_harness(self.data, open_mini=True)
+        if self._flash is not None:
+            self.h.int_flash.data[:], self.h.ext_flash.data[:] = self._flash
         self.name = "Open UV-5R Mini 1.0.22 · " + self.h.variant
         self.reason = ""
 
@@ -322,6 +332,37 @@ def run_mod(guest, check=False):
         session.close()
 
 
+def run_saved(args):
+    """Cold boot from the last committed NOR and save only a clean panel close."""
+    from .saved import open_radio
+
+    if args.mm9pdy:
+        guest = mm9pdy.read(args.app, args.patch, args.open_tools)
+        mode, data = "mm9pdy", guest.app
+    elif args.open:
+        mode, data = "open", open_import.read(args.app, args.open_tools)
+    else:
+        mode, data = "stock", stock(args.app)
+
+    with open_radio(args.radio, mode, data, factory=args.factory_reset, restore=args.restore_previous) as store:
+        if mode == "open":
+            session = OpenSession(data, artwork(), flash=store.flash)
+        elif mode == "mm9pdy":
+            session = MiniRadio(mm9pdy._boot(guest, store.flash), artwork())
+            session.name = f"UV-5R Mini · MM9PDY 1.1.2 · {guest.base}"
+        else:
+            session = MiniRadio(radio._boot(data, store.flash), artwork())
+        session.name = args.radio + " · " + session.name
+        try:
+            viewer_gtk.show(session)
+        finally:
+            session.close()
+        if not session._safe() or session.stopped:
+            raise RuntimeError("radio stopped, previous save retained")
+        h = session.h
+        store.commit(h.int_flash.data, h.ext_flash.data)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("app", type=Path, help="trusted local Mini application or verified update")
@@ -331,6 +372,10 @@ def main():
     parser.add_argument("--patch", type=Path, help="matching MM9PDY release patch for an original stock update")
     mode.add_argument("--experimental", action="store_true", help="run trusted raw code without stock boot support")
     parser.add_argument("--open-tools", type=Path, help="local Open checkout or ufw.js for update files")
+    parser.add_argument("--radio", help="open or create a named local virtual radio")
+    action = parser.add_mutually_exclusive_group()
+    action.add_argument("--factory-reset", action="store_true", help="start a saved radio with fresh storage")
+    action.add_argument("--restore-previous", action="store_true", help="open the previous saved generation")
     parser.add_argument("--check", action="store_true", help="headless navigation test or one experimental time slice")
     args = parser.parse_args()
     try:
@@ -338,7 +383,13 @@ def main():
             parser.error("--open-tools requires --open or --mm9pdy")
         if args.patch and not args.mm9pdy:
             parser.error("--patch requires --mm9pdy")
-        if args.mm9pdy:
+        if (args.factory_reset or args.restore_previous) and not args.radio:
+            parser.error("reset and restore require --radio")
+        if args.radio is not None:
+            if args.check or args.experimental:
+                parser.error("--radio requires an interactive, verified firmware profile")
+            run_saved(args)
+        elif args.mm9pdy:
             run_mod(mm9pdy.read(args.app, args.patch, args.open_tools), args.check)
         elif args.open:
             run_raw(open_import.read(args.app, args.open_tools), args.check, open_mini=True)

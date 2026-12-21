@@ -576,10 +576,15 @@ def identify(app):
 
 def boot(app):
     """Cold boot a recognized stock image against synthetic in-memory storage."""
+    return _boot(app, None)
+
+
+def _boot(app, flash):
     data = bytes(app)
     build = identify(data)
     layout = layouts.synthetic(build.name == "nrf-v0.27")
-    h = board.boot_harness(data, int_flash=layout.image, ext_flash=demo_spi.build())
+    internal, external = flash if flash is not None else (layout.image, demo_spi.build())
+    h = board.boot_harness(data, int_flash=internal, ext_flash=external)
     layouts.attach(h, layout, data)
     device = Radio(h, build, layout, data)
     device.run(BOOT_STEPS)

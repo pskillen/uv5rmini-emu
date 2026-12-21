@@ -1,0 +1,162 @@
+"""Local virtual radios. Only mutable NOR bytes survive a cold boot."""
+from contextlib import contextmanager
+import fcntl
+from hashlib import sha256
+import os
+from pathlib import Path
+import re
+import secrets
+import stat
+
+from . import board, demo_spi, layouts, mm9pdy, radio
+
+# Change the schema whenever the persisted ranges or their meanings change.
+SCHEMA = b"MINI-NOR-1\0"
+DIR = os.O_DIRECTORY | os.O_NOFOLLOW | os.O_RDONLY
+
+
+def _directory(name):
+    root = Path(os.getenv("XDG_STATE_HOME") or Path.home() / ".local/state")
+    if not root.is_absolute() or ".." in root.parts:
+        raise ValueError("expected an absolute state directory without parent traversal")
+    fd = os.open("/", DIR)
+    try:
+        for part in (*root.parts[1:], "uv5rmini-emu", "radios", name):
+            try:
+                os.mkdir(part, 0o700, dir_fd=fd)
+                os.fsync(fd)
+            except FileExistsError:
+                pass
+            child = os.open(part, DIR, dir_fd=fd)
+            os.close(fd)
+            fd = child
+        meta = os.fstat(fd)
+        if meta.st_uid != os.getuid() or meta.st_mode & 0o077:
+            raise ValueError("radio directory must be private to the current user")
+        return fd
+    except BaseException:
+        os.close(fd)
+        raise
+
+
+def _read(fd, name, size):
+    try:
+        handle = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=fd)
+    except FileNotFoundError:
+        return None
+    with os.fdopen(handle, "rb") as stream:
+        meta = os.fstat(handle)
+        if not stat.S_ISREG(meta.st_mode) or meta.st_nlink != 1 or meta.st_uid != os.getuid():
+            raise ValueError("unsafe radio state file")
+        return stream.read(size + 1)
+
+
+def _replace(fd, name, data):
+    temp = ".saving-" + secrets.token_hex(12)
+    handle = os.open(temp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600, dir_fd=fd)
+    try:
+        with os.fdopen(handle, "wb") as stream:
+            stream.write(data)
+            stream.flush()
+            os.fsync(handle)
+        os.replace(temp, name, src_dir_fd=fd, dst_dir_fd=fd)
+        os.fsync(fd)
+    finally:
+        try:
+            os.unlink(temp, dir_fd=fd)
+        except FileNotFoundError:
+            pass
+
+
+class _Store:
+    def __init__(self, name, mode, app):
+        digest = sha256(app).hexdigest()
+        if mode == "open" and digest in board.OPEN_BUILDS:
+            self._factory = (bytes(board.erased(board.INT_FLASH_SIZE)), bytes(board.erased(board.EXT_FLASH_SIZE)))
+            self._ranges = [(1, lo, hi) for lo, hi in board.OpenSettings.ranges]
+        else:
+            if mode == "stock":
+                base = radio.identify(app).name
+            elif mode == "mm9pdy":
+                base = next((r.base for r in mm9pdy.RELEASES if r.app_hash == digest), None)
+                if base is None:
+                    raise ValueError("unrecognized MM9PDY application")
+            else:
+                raise ValueError("saved radios require a verified firmware profile")
+            layout = layouts.synthetic(base == "nrf-v0.27")
+            self._factory = (layout.image, bytes(demo_spi.build()))
+            self._ranges = [(0, *layout.vm), (1, 0, radio.EXT_PROTECTED)]
+        self._header = SCHEMA + sha256(f"{name}/{mode}/{digest}".encode()).digest()
+        self._size = len(self._header) + sum(hi - lo for _, lo, hi in self._ranges) + 32
+        self._fd = None
+
+    def load(self, fd, factory, restore):
+        self._fd = fd
+        self._current = _read(fd, "current", self._size)
+        if restore and self._current is not None:
+            current = self._current
+            if sha256(current[:-32]).digest() == current[-32:] and not current.startswith(self._header):
+                raise ValueError("radio schema, name or firmware mismatch")
+        saved = _read(fd, "previous", self._size) if restore else self._current
+        if saved is None:
+            if restore:
+                raise ValueError("no previous save for this radio")
+            if factory or _read(fd, "previous", self._size) is not None:
+                raise ValueError("missing current save, check the name or use --restore-previous")
+            self.flash = self._factory
+            return
+        if len(saved) != self._size or sha256(saved[:-32]).digest() != saved[-32:]:
+            raise ValueError("damaged radio state, try --restore-previous")
+        if not saved.startswith(self._header):
+            raise ValueError("radio schema, name or firmware mismatch")
+        if restore:
+            # Do not overwrite a good backup with a possibly damaged current generation.
+            self._current = None
+        if factory:
+            self.flash = self._factory
+            return
+        flash = list(map(bytearray, self._factory))
+        pos = len(self._header)
+        for chip, lo, hi in self._ranges:
+            flash[chip][lo:hi] = saved[pos:pos + hi - lo]
+            pos += hi-lo
+        self.flash = tuple(map(bytes, flash))
+
+    def commit(self, internal, external):
+        if self._fd is None:
+            raise ValueError("radio is closed")
+        flash = [bytearray(internal), bytearray(external)]
+        data = bytearray(self._header)
+        for chip, lo, hi in self._ranges:
+            data.extend(flash[chip][lo:hi])
+            flash[chip][lo:hi] = self._factory[chip][lo:hi]
+        if tuple(flash) != self._factory or len(data) + 32 != self._size:
+            raise ValueError("protected flash changed, radio was not saved")
+        data.extend(sha256(data).digest())
+        if data == self._current:
+            return
+        if self._current is not None:
+            _replace(self._fd, "previous", self._current)
+        _replace(self._fd, "current", data)
+        self._current = bytes(data)
+
+
+@contextmanager
+def open_radio(name, mode, app, *, factory=False, restore=False):
+    """Hold one exclusive Linux directory lock for the full session."""
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}", name):
+        raise ValueError("radio names use 1–64 letters, digits, underscores or dashes, starting with a letter or digit")
+    if factory and restore:
+        raise ValueError("choose factory reset or restore")
+    store = _Store(name, mode, app)
+    fd = _directory(name)
+    try:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError as exc:
+            raise ValueError("radio already in use") from exc
+        store.load(fd, factory, restore)
+        yield store
+    finally:
+        store._fd = None
+        os.close(fd)
