@@ -15,7 +15,7 @@ them in an ignored directory. No package registry or compiled emulator is needed
 
 ```sh
 git clone https://github.com/pskillen/pi32v2-emu.git ../mini-core
-git -C ../mini-core checkout --detach 5e05f64e66b2e6ed1bc9f9fe865c59d6f8f1415f
+git -C ../mini-core checkout --detach 81b83ffa27a14ebb3b1a641b34f103b5264709e5
 python3 -I prepare.py ../mini-core
 make check
 make viewer
@@ -144,6 +144,49 @@ activity stop the session. Use a named radio to keep changes on close.
 Missing calibration can cause a warning or empty battery indicator.
 Boot and basic navigation were tested. App installation, firmware updates,
 RF, Bluetooth and audio operation are outside this check.
+
+### Check a CALC install on a temporary Open radio
+
+This developer check exercises the Open updater over a simulated cable.
+It presses MENU on the virtual keypad, sends one app, checks the guest's
+inventory, then cold boots with the same virtual flash and checks again.
+It takes no action on a physical radio. Closing the check discards the
+installation. **CALC does not run yet.** The guest reports FLASH MAP
+when it tries to load the installed app into executable flash.
+
+Use your own trusted local builds. The check accepts the exact Open
+firmware above and one CALC 1.0 module. The tested module came from
+[UV-5R-Mini-Apps](https://github.com/MegaTheLEGEND/UV-5R-Mini-Apps/tree/912cbe36f40be09b1903bbbac4547855cfdd4ad5/calc)
+beside the [Open v1.0.22 checkout](https://github.com/MegaTheLEGEND/Open-UV5R-Mini/tree/v1.0.22).
+With the upstream [site toolchain](https://github.com/MegaTheLEGEND/Open-UV5R-Mini/blob/v1.0.22/web/tools/mksite.py)
+prepared under build/site/toolchain, run this in that Open checkout
+(tested with Node.js 24). It creates calc.bin only if the file is absent.
+
+```sh
+node --input-type=module <<'JS'
+import { buildExtra } from './tests/userbuild.mjs'
+import { writeFileSync } from 'node:fs'
+const calc = await buildExtra('calc')
+writeFileSync('calc.bin', calc.data, {flag: 'wx'})
+JS
+sha256sum calc.bin
+```
+
+The 4,192-byte module has SHA-256
+`64e73728b0bd25065261f754910f5a477011db7e9ed1e24dff68bb912bd47406`.
+Different app, compiler or system sources may produce a different file.
+From the emulator checkout run
+
+```sh
+python3 -m uv5rmini_emu.calc /path/to/firmware.bin /path/to/calc.bin
+```
+
+This command alone permits the first allocation on an empty external
+app shelf. It checks the API, module identity, guest acknowledgements,
+payload and inventory. Internal flash stays read-only. Other apps, updates,
+removal and saving the installation to a named radio are unsupported.
+The upstream app, compiler and SDK remain under their respective terms
+and are not included here.
 
 ### Import an Open update file
 

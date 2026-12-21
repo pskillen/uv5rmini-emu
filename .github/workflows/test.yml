@@ -24,7 +24,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: pskillen/pi32v2-emu
-          ref: 5e05f64e66b2e6ed1bc9f9fe865c59d6f8f1415f
+          ref: 81b83ffa27a14ebb3b1a641b34f103b5264709e5
           path: tmp/core
           persist-credentials: false
       - run: python -I prepare.py tmp/core
