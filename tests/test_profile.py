@@ -12,7 +12,7 @@ from uv5rmini_emu import board, demo_spi, keypad, layouts, radio, verify_depende
 
 
 class Profile(unittest.TestCase):
-    def test_loader_devices(self):
+    def loader(self, **options):
         class Identity(Plain):
             def apply(self, data):
                 return data
@@ -22,13 +22,45 @@ class Profile(unittest.TestCase):
         flash = board.erased(board.INT_FLASH_SIZE)
         p33, gpio, nor, spi, uart = board.loader_devices(
             h, flash, efuse=bytes(32), reset=lambda value: None,
-            guard=lambda *args: None, transform=Identity())
+            guard=lambda *args: None, transform=Identity(), **options)
         self.assertEqual((p33.base, gpio.base, spi.base, uart.base),
                          (board.P33, board.GPIO, board.SPI0, board.UART0 + 0x100))
         self.assertIs(nor.data, flash)
         self.assertEqual(spi.slaves, [nor])
         self.assertIs(h.on_fault, board.rom_fault)
         self.assertTrue(h.idle_skip)
+        return h, uart
+
+    def test_loader_devices(self):
+        h, uart = self.loader()
+        self.assertTrue(uart.latch_count_on_rdc)
+        with self.assertRaises(ValueError):
+            self.loader(latch_count_on_rdc=1)
+
+    def test_loader_receive_policy(self):
+        for latch in (True, False):
+            with self.subTest(latch=latch):
+                h, uart = self.loader(latch_count_on_rdc=latch)
+                h.poke(board.RAM, enc("idle"))
+                h.core.pc = board.RAM
+                for off, value in ((0, 1), (8, 1249), (0x1c, board.RAM + 128), (0x24, 4)):
+                    uart.write(off, 4, value)
+                uart.receive(b"abcd", 9600)
+                pending = h.snapshot()
+                other, _ = self.loader(latch_count_on_rdc=not latch)
+                other.poke(board.RAM, enc("idle"))
+                other.core.pc = board.RAM
+                with self.assertRaisesRegex(ValueError, "incompatible machine state"):
+                    other.restore(pending)
+                for _ in range(2):
+                    h.restore(pending)
+                    h.run(8, until=200001)
+                    self.assertEqual(h.peek(board.RAM + 128, 4), b"abcd")
+                    uart.write(0, 4, 0x81)
+                    self.assertEqual((uart.wp, uart.read(0x28, 4)), (0, 4))
+                    uart.write(0, 4, 0x1001)
+                    uart.write(0, 4, 0x81)
+                    self.assertEqual((uart.read(0, 4), uart.read(0x28, 4)), (1, 0 if latch else 4))
 
     def test_panel(self):
         self.assertEqual(sha256(viewer.ART.read_bytes()).hexdigest(), viewer.ART_SHA256)

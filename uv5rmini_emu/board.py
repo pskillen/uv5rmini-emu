@@ -428,12 +428,15 @@ def boot_harness(app, log=None, steps_per_count=1, int_flash=None, ext_flash=Non
     return h
 
 
-def loader_devices(h, flash, *, efuse, reset, guard, transform):
+def loader_devices(h, flash, *, efuse, reset, guard, transform, latch_count_on_rdc=True):
     """Wire the loader peripherals on a prepared RAM machine.
 
     The caller supplies all data and policy, attaches a UART peer, configures
     the boot registers and identifies the complete profile for snapshots.
+    Set latch_count_on_rdc=False for the earlier UART model that retained
+    its last DMA count on an empty RDC. This affects only the loader UART.
     """
+    uart = models.JlUartRx(IRQ_UART0 + 1, latch_count_on_rdc=latch_count_on_rdc)
     h.add_device(CORE, 0x200, models.CoreRegs())
     h.add_device(CORE_STATUS, 0x40, models.Bits({0: 0x20}))
     h.add_device(JL_DEBUG, 0x40, models.JlDebug())
@@ -449,7 +452,7 @@ def loader_devices(h, flash, *, efuse, reset, guard, transform):
     spi = h.add_device(SPI0, 0x20, models.JlSpi([nor], enc=transform))
     models.select(gpio, CS_INT_FLASH, nor, "loader")
     h.add_device(CRC, 0x10, models.JlCrc())
-    uart = h.add_device(UART0 + 0x100, 0x30, models.JlUartRx(IRQ_UART0 + 1))
+    h.add_device(UART0 + 0x100, 0x30, uart)
     h.set_fallback(models.Plain())
     h.enable_irq(VECTORS, SWI_BASE)
     h.idle_skip = True
