@@ -319,6 +319,5 @@ def loader_devices(h, flash, *, efuse, reset, guard, transform):
     h.set_fallback(models.Plain())
     h.enable_irq(VECTORS, SWI_BASE)
     h.idle_skip = True
-    if not raw:
-        h.on_fault = rom_fault
+    h.on_fault = rom_fault
     return p33, gpio, nor, spi, uart
