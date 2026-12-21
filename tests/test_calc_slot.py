@@ -108,3 +108,14 @@ class RunSlot(TestCase):
             self.boot().int_flash.restore_cache(chip)
         with self.assertRaises(ValueError):
             self.boot().int_flash.restore_cache(self.boot().int_flash)
+
+    def test_close_rejects_incomplete_and_protected_changes(self):
+        chip = self.boot().int_flash
+        chip.check_close()
+        chip.data[0x4100] ^= 1
+        with self.assertRaises(ValueError):
+            chip.check_close()
+        chip.data[0x4100] ^= 1
+        write(chip, calc_slot.START, b"", 0x20)
+        with self.assertRaises(ValueError):
+            chip.check_close()

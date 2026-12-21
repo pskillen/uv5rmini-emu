@@ -44,6 +44,19 @@ class Slot(buses.SpiNor):
             block = app[i:i + 4096]
             self.data[address:address + len(block)] = self._stored_view(address, block)
 
+        self._protected = self._protected_digest()
+        self._initial = sha256(self.data[START:END]).digest()
+
+    def _protected_digest(self):
+        return sha256(self.data[:START] + self.data[END:]).digest()
+
+    def check_close(self):
+        expected = self._complete if self.writes or self._locked else self._initial
+        if (self.denied or (self.writes and tuple(self.writes) != WRITES)
+                or self._protected != self._protected_digest()
+                or expected != sha256(self.data[START:END]).digest()):
+            raise ValueError("incomplete or damaged CALC cache, previous save retained")
+
     def config(self):
         return super().config(), self._identity, self._locked
 
@@ -68,7 +81,9 @@ class Slot(buses.SpiNor):
                 or tuple(previous.writes) != WRITES
                 or previous._complete != sha256(previous.data[START:END]).digest()):
             raise ValueError("incomplete CALC cache")
+        previous.check_close()
         self._locked = True
+        self._complete = previous._complete
         self.data[START:END] = previous.data[START:END]
         for start in (START, START + 4096):
             self._publish(None, start, start + 4096)

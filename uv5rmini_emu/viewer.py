@@ -4,7 +4,7 @@ from hashlib import sha256
 from pathlib import Path
 
 from pi32v2_emu import viewer, viewer_gtk
-from . import board, radio, keypad, mm9pdy, open_import, verify_dependency
+from . import board, calc, calc_slot, radio, keypad, mm9pdy, open_import, verify_dependency
 
 verify_dependency((viewer.Controller.tick, "viewer"), (viewer_gtk.show, "viewer_gtk"))
 
@@ -159,11 +159,14 @@ class RawSession(Panel):
         h = self.h
         if h.rf.tx_writes:
             self.stop("modeled TX")
-        elif h.int_flash.denied or h.int_flash.writes:
+        elif h.int_flash.denied or self._unexpected_internal(h.int_flash):
             self.stop("internal NOR write")
         elif h.ext_flash.denied or self._unexpected_writes(h.ext_flash):
             self.stop("external NOR write")
         return not self.reason
+
+    def _unexpected_internal(self, chip):
+        return bool(chip.writes)
 
     def _unexpected_writes(self, chip):
         return bool(chip.writes)
@@ -210,11 +213,19 @@ class OpenSession(RawSession):
         super().__init__(data, skin)
 
     def _boot(self):
-        self.h = board.boot_harness(self.data, open_mini=True)
+        has_app = self._flash is not None and calc.has_calc(self._flash[1])
+        self.h = board.boot_harness(self.data, open_mini=True, calc_run=has_app)
         if self._flash is not None:
-            self.h.int_flash.data[:], self.h.ext_flash.data[:] = self._flash
+            if not has_app:
+                self.h.int_flash.data[:] = self._flash[0]
+            self.h.ext_flash.data[:] = self._flash[1]
         self.name = "Open UV-5R Mini 1.0.22 · " + self.h.variant
         self.reason = ""
+
+    def _unexpected_internal(self, chip):
+        if isinstance(chip, calc_slot.Slot):
+            return tuple(chip.writes) != calc_slot.WRITES[:len(chip.writes)]
+        return super()._unexpected_internal(chip)
 
     def _unexpected_writes(self, chip):
         return any(op != 2 or not chip.permitted(start, end - start)
@@ -359,8 +370,7 @@ def run_saved(args):
             session.close()
         if not session._safe() or session.stopped:
             raise RuntimeError("radio stopped, previous save retained")
-        h = session.h
-        store.commit(h.int_flash.data, h.ext_flash.data)
+        store.commit_board(session.h)
 
 
 def main():
