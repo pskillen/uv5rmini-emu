@@ -90,28 +90,36 @@ class _Store:
         self._size = len(self._header) + sum(hi - lo for _, lo, hi in self._ranges) + 32
         self._fd = None
 
+    def _validate(self, record):
+        if len(record) != self._size or sha256(record[:-32]).digest() != record[-32:]:
+            return None
+        if not record.startswith(self._header):
+            raise ValueError("radio schema, name or firmware mismatch")
+        return record
+
     def load(self, fd, factory, restore):
         self._fd = fd
-        self._current = _read(fd, "current", self._size)
-        if restore and self._current is not None:
-            current = self._current
-            if sha256(current[:-32]).digest() == current[-32:] and not current.startswith(self._header):
-                raise ValueError("radio schema, name or firmware mismatch")
-        saved = _read(fd, "previous", self._size) if restore else self._current
-        if saved is None:
-            if restore:
-                raise ValueError("no previous save for this radio")
-            if factory or _read(fd, "previous", self._size) is not None:
-                raise ValueError("missing current save, check the name or use --restore-previous")
+        # Fixed slots, backup first so a truncated current can still be recovered.
+        pair = _read(fd, "current", 2 * self._size)
+        self._current = self._previous = None
+        if pair is None:
+            if factory or restore:
+                raise ValueError("no saved radio, check the name")
             self.flash = self._factory
             return
-        if len(saved) != self._size or sha256(saved[:-32]).digest() != saved[-32:]:
-            raise ValueError("damaged radio state, try --restore-previous")
-        if not saved.startswith(self._header):
-            raise ValueError("radio schema, name or firmware mismatch")
+        self._current = self._validate(pair[self._size:])
         if restore:
-            # Do not overwrite a good backup with a possibly damaged current generation.
-            self._current = None
+            backup = pair[:self._size]
+            if backup == bytes(self._size):
+                raise ValueError("no previous save for this radio")
+            self._previous = self._validate(backup)
+            if self._previous is None:
+                raise ValueError("damaged previous save")
+            saved = self._previous
+        elif self._current is None:
+            raise ValueError("damaged radio state, try --restore-previous")
+        else:
+            saved = self._current
         if factory:
             self.flash = self._factory
             return
@@ -135,9 +143,10 @@ class _Store:
         data.extend(sha256(data).digest())
         if data == self._current:
             return
-        if self._current is not None:
-            _replace(self._fd, "previous", self._current)
-        _replace(self._fd, "current", data)
+        # Rotate a healthy current even on restore. During recovery the only
+        # good record is the backup. Publish both slots in one atomic rename.
+        previous = self._current or self._previous or bytes(self._size)
+        _replace(self._fd, "current", previous + data)
         self._current = bytes(data)
 
 

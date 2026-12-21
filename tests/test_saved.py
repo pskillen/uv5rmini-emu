@@ -1,6 +1,7 @@
 """Local radio state with synthetic guest identities and no real images."""
 from hashlib import sha256
 import os
+import stat
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import TestCase
@@ -44,6 +45,11 @@ class Saved(TestCase):
                 with saved.open_radio("home", mode, app):
                     self.fail()
 
+    def assert_pair(self, current, previous):
+        for restore, expected in ((False, current), (True, previous)):
+            with self.opened(restore=restore) as store:
+                self.assertEqual(store.flash[1][0xa800], expected)
+
     def test_restore_and_factory(self):
         self.change(1)
         self.change(2)
@@ -52,6 +58,7 @@ class Saved(TestCase):
             old.commit(*old.flash)
         with self.opened() as store:
             self.assertEqual(store.flash[1][0xa800], 1)
+        self.assert_pair(1, 2)
         with self.opened(factory=True) as store:
             self.assertEqual(store.flash[1][0xa800], 255)
             store.commit(*store.flash)
@@ -76,17 +83,66 @@ class Saved(TestCase):
         with self.opened() as store:
             self.assertEqual(store.flash[1][0xa800], 1)
 
+    def test_recover_missing_or_corrupt_current(self):
+        self.change(1)
+        self.change(2)
+        path = next(self.root.rglob("current"))
+        pair = path.read_bytes()
+        half = len(pair) // 2
+        for bad in (pair[:half], pair[:-1] + bytes([pair[-1] ^ 1])):
+            path.write_bytes(bad)
+            with self.opened(restore=True) as old:
+                self.assertEqual(old.flash[1][0xa800], 1)
+                old.commit(*old.flash)
+            self.assert_pair(1, 1)
+        path.write_bytes(bytes([pair[0] ^ 1]) + pair[1:])
+        with self.opened() as store:
+            self.assertEqual(store.flash[1][0xa800], 2)
+        with self.assertRaises(ValueError):
+            with self.opened(restore=True):
+                self.fail()
+
     def test_interrupt(self):
         self.change(1)
-        real = os.replace
-        def interrupt(src, dest, **kwargs):
-            if dest == "current":
+        self.change(2)
+        path = next(self.root.rglob("current"))
+        original = path.read_bytes()
+        real_open, real_sync, real_replace = os.open, os.fsync, os.replace
+        def create(name, flags, *args, **kwargs):
+            if flags & os.O_CREAT and stage == "create":
                 raise OSError("interrupted")
-            real(src, dest, **kwargs)
-        with patch.object(os, "replace", interrupt), self.assertRaises(OSError):
-            self.change(2)
-        with self.opened() as store:
-            self.assertEqual(store.flash[1][0xa800], 1)
+            return real_open(name, flags, *args, **kwargs)
+        real_fdopen = os.fdopen
+        def wrap(fd, mode):
+            stream = real_fdopen(fd, mode)
+            if mode == "wb" and stage == "write":
+                write = stream.write
+                def partial(data):
+                    write(data[:len(data) // 2])
+                    raise OSError("interrupted")
+                stream.write = partial
+            return stream
+        def sync(fd):
+            directory = stat.S_ISDIR(os.fstat(fd).st_mode)
+            if stage == ("directory sync" if directory else "file sync"):
+                raise OSError("interrupted")
+            real_sync(fd)
+        def replace(src, dest, **kwargs):
+            if dest == "current" and stage == "replace":
+                raise OSError("interrupted")
+            real_replace(src, dest, **kwargs)
+        for stage in ("create", "write", "file sync", "replace", "directory sync"):
+            with self.subTest(stage=stage):
+                with patch.object(os, "open", create), patch.object(os, "fdopen", wrap), \
+                        patch.object(os, "fsync", sync), patch.object(os, "replace", replace), \
+                        self.assertRaisesRegex(OSError, "interrupted"):
+                    self.change(3)
+                if stage == "directory sync":
+                    self.assert_pair(3, 2)
+                else:
+                    self.assertEqual(path.read_bytes(), original)
+                    self.assert_pair(2, 1)
+                self.assertFalse(list(path.parent.glob(".saving-*")))
 
     def test_no_escape(self):
         for name in ("../away", "/tmp/x", ".", "..", "", "x/y", "a"*65):

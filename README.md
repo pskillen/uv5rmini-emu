@@ -61,8 +61,10 @@ Use 1–64 ASCII letters, digits, dashes or underscores, starting with a
 letter or digit. A radio can only be open once. State lives under
 `$XDG_STATE_HOME/uv5rmini-emu/radios` (normally
 `~/.local/state/uv5rmini-emu/radios`). Use a private local directory.
-The emulator keeps a current generation and one previous changed
-generation. It checks the schema, identity, byte count and checksum.
+One atomic file replacement saves both the current and previous changed
+generations. Each has its own schema, identity, byte count and checksum.
+Restoring a backup makes the displaced healthy save the next backup.
+If the current record is damaged, recovery keeps the good backup.
 Checksums detect damage but do not authenticate files from other people.
 The emulator never stores your firmware file there. Simulated settings
 can contain personal information.
