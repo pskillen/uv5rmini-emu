@@ -148,16 +148,21 @@ RF, Bluetooth and audio operation are outside this check.
 
 ### Run CALC on an Open radio
 
-This developer check exercises the Open updater over a simulated cable.
-It presses MENU on the virtual keypad, sends one app, checks the guest's
+This developer tool exercises the Open updater over a simulated cable.
+It presses MENU on the virtual keypad, checks the guest's
 inventory, then cold boots with the same virtual flash and checks again.
 It takes no action on a physical radio. Add `--radio Home` to keep the
 app or omit it for a temporary check. Use `--play` to open CALC directly.
 
-Use your own trusted local builds. The check accepts the exact Open
-firmware above and one CALC 1.0 module. The tested module came from
-[UV-5R-Mini-Apps](https://github.com/MegaTheLEGEND/UV-5R-Mini-Apps/tree/912cbe36f40be09b1903bbbac4547855cfdd4ad5/calc)
-beside the [Open v1.0.22 checkout](https://github.com/MegaTheLEGEND/Open-UV5R-Mini/tree/v1.0.22).
+Use your own trusted local builds. The tool accepts the exact Open
+firmware above and two builds of CALC. For each version put the matching
+UV-5R-Mini-Apps checkout beside the [Open v1.0.22 checkout](https://github.com/MegaTheLEGEND/Open-UV5R-Mini/tree/v1.0.22).
+
+| App source | Size | Module SHA-256 |
+| --- | ---: | --- |
+| [CALC 1.0](https://github.com/MegaTheLEGEND/UV-5R-Mini-Apps/tree/912cbe36f40be09b1903bbbac4547855cfdd4ad5/calc) | 4,192 | `64e73728b0bd25065261f754910f5a477011db7e9ed1e24dff68bb912bd47406` |
+| [CALC 1.1](https://github.com/MegaTheLEGEND/UV-5R-Mini-Apps/tree/3305de9a0d5ea50d5c16d84e3bc2379c32700c77/calc) | 4,172 | `8e10520e73590de8e86cefdc3e878fcb0cc7f8d84db649b9312fdff4a2cb2c79` |
+
 With the upstream [site toolchain](https://github.com/MegaTheLEGEND/Open-UV5R-Mini/blob/v1.0.22/web/tools/mksite.py)
 prepared under build/site/toolchain, run this in that Open checkout
 (tested with Node.js 24). It creates calc.bin only if the file is absent.
@@ -172,8 +177,8 @@ JS
 sha256sum calc.bin
 ```
 
-The 4,192-byte module has SHA-256
-`64e73728b0bd25065261f754910f5a477011db7e9ed1e24dff68bb912bd47406`.
+Check the hash against the table. If building both, move the first
+output to a versioned name before building the second.
 Different app, compiler or system sources may produce a different file.
 From the emulator checkout run
 
@@ -198,19 +203,41 @@ and choose **Menu → Apps → CALC**. A different radio name starts
 independently. Factory reset removes CALC and settings together.
 Restore previous recovers the last changed generation.
 
-Older Open saves load with an empty app shelf. The next changed save
-upgrades the format and keeps the displaced settings as the backup.
-Older emulator versions cannot open the upgraded file. The emulator
-accepts only an empty shelf or the verified CALC allocation. It saves
+### Update or remove CALC
+
+To upgrade Home from 1.0 to 1.1, supply the newer file. The guest writes
+the replacement before retiring the original. Hold SK2 in CALC to see the
+revised key help. The launch check verifies this screen as well as the sum.
+
+```sh
+python3 -m uv5rmini_emu.calc firmware.bin calc-1.1.bin --radio Home --update --launch
+```
+
+To remove CALC while preserving the radio settings, run
+
+```sh
+python3 -m uv5rmini_emu.calc firmware.bin --radio Home --remove
+```
+
+The guest verifies its inventory after a cold boot before saving.
+A failed operation leaves the previous save in place. Removal can leave
+inactive app fragments in virtual flash and a complete copy in the backup.
+Use the original install command to reinstall either version.
+
+Earlier Open saves keep their settings and any installed CALC 1.0.
+The next changed save upgrades the format and keeps the displaced
+state as the backup. Older emulator versions cannot open the upgraded
+file. The emulator checks every shelf allocation and accepts at most
+one live CALC. It saves
 no internal execution cache. Each new session lets the guest rebuild
 that cache in two free internal sectors when CALC first opens.
 
-Only the install command can create the external allocation. The emulator runs the verified Open
+Only the guest updater creates external allocations. The emulator runs the verified Open
 application's own storage routine in a separate CPU to model how the
 stored bytes correspond to executable memory. Completed writes update
 that memory immediately. It does not simulate cache delay. The launch
-check locks the cache after its second restart. Other apps, updates
-and individual app removal are unsupported.
+check locks the cache after its second restart. Other apps and firmware
+updates remain unsupported.
 The upstream app, compiler and SDK remain under their respective terms
 and are not included here.
 

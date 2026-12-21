@@ -12,7 +12,8 @@ from . import board, calc, calc_slot, demo_spi, layouts, mm9pdy, radio
 
 # Change the schema whenever the persisted ranges or their meanings change.
 SCHEMA = b"MINI-NOR-1\0"
-OPEN_SCHEMA = b"MINI-NOR-2\0"
+SINGLE = b"MINI-NOR-2\0"
+OPEN_SCHEMA = b"MINI-NOR-3\0"
 DIR = os.O_DIRECTORY | os.O_NOFOLLOW | os.O_RDONLY
 
 
@@ -92,21 +93,28 @@ class _Store:
         self._identity = sha256(f"{name}/{mode}/{digest}".encode()).digest()
         self._header = (OPEN_SCHEMA if self._open else SCHEMA) + self._identity
         self._size = len(self._header) + sum(hi - lo for _, lo, hi in self._ranges) + 32
+        self._schemas = {self._size: OPEN_SCHEMA if self._open else SCHEMA}
+        if self._open:
+            self._schemas[self._size - 0x4000] = SINGLE
+            self._schemas[self._size - len(calc.EMPTY)] = SCHEMA
         self._fd = None
 
     def _validate(self, record, size):
         if len(record) != size or sha256(record[:-32]).digest() != record[-32:]:
             return None
-        legacy = size != self._size
-        header = SCHEMA + self._identity if legacy else self._header
+        header = self._schemas[size] + self._identity
         if not record.startswith(header):
             raise ValueError("radio schema, name or firmware mismatch")
-        if legacy:
-            data = self._header + record[len(header):-32] + calc.EMPTY
-            return data + sha256(data).digest()
+        if size != self._size:
+            data = self._header + record[len(header):-32] + calc.EMPTY[:self._size - size]
+            record = data + sha256(data).digest()
         if self._open:
             try:
-                calc.installed(record[-32 - len(calc.EMPTY):-32])
+                image = record[-32 - len(calc.EMPTY):-32]
+                active = calc.installed(image)
+                if self._schemas[size] == SINGLE and image != calc.EMPTY and (
+                        not active or active[0].version != 0x100):
+                    return None
             except ValueError:
                 return None
         return record
@@ -121,11 +129,11 @@ class _Store:
                 raise ValueError("no saved radio, check the name")
             self.flash = self._factory
             return
-        # Both old Open records together fit in less than one new slot.
-        # Normalize each independently, without rewriting until a changed save.
-        size = self._size
-        if self._open and len(pair) < size:
-            size -= len(calc.EMPTY)
+        # Recognize intact pairs by length. For damaged/truncated pairs the
+        # backup is first and carries its own schema, identity and checksum.
+        size = next((n for n in self._schemas if 2 * n == len(pair)), None)
+        if size is None or (restore and pair[:len(SCHEMA)] in self._schemas.values()):
+            size = next((n for n, tag in self._schemas.items() if pair.startswith(tag)), self._size)
         self._current = self._validate(pair[size:], size)
         if restore:
             backup = pair[:size]

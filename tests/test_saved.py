@@ -9,6 +9,7 @@ from unittest.mock import patch
 
 from pi32v2_emu.encoding import enc
 from uv5rmini_emu import board, calc, radio, saved, viewer
+from test_calc import fixture
 
 
 class Saved(TestCase):
@@ -212,7 +213,7 @@ class Saved(TestCase):
         with self.assertRaisesRegex(ValueError, "mismatch"):
             with self.opened("other"):
                 self.fail()
-        with patch.object(saved, "OPEN_SCHEMA", b"MINI-NOR-3\0"), self.assertRaisesRegex(ValueError, "mismatch"):
+        with patch.object(saved, "OPEN_SCHEMA", b"MINI-NOR-4\0"), self.assertRaisesRegex(ValueError, "mismatch"):
             with self.opened():
                 self.fail()
 
@@ -242,7 +243,7 @@ class Saved(TestCase):
         with self.opened(restore=True) as store:
             store.commit(*store.flash)
         self.assert_pair(1, 2)
-        self.assertTrue(path.read_bytes().startswith(b"MINI-NOR-2\0"))
+        self.assertTrue(path.read_bytes().startswith(b"MINI-NOR-3\0"))
 
     def test_legacy_recovery(self):
         path = self.legacy()
@@ -258,8 +259,7 @@ class Saved(TestCase):
 
     def test_verified_shelf(self):
         path = self.legacy()
-        image = b"Z" * len(calc.EMPTY)
-        self.enterContext(patch.object(calc, "SHELF_HASH", sha256(image).hexdigest()))
+        _, image = fixture(self)
         with self.opened() as store:
             internal, external = store.flash
             ext = bytearray(external)
@@ -270,7 +270,7 @@ class Saved(TestCase):
         with self.opened() as store:
             self.assertEqual(store.flash[1], ext)
             ext[calc.SHELF_START + 0x1100] ^= 1
-            with self.assertRaisesRegex(ValueError, "shelf"):
+            with self.assertRaises(ValueError):
                 store.commit(internal, ext)
         self.assertEqual(path.read_bytes(), good)
         # Recomputing the outer damage checksum cannot authorize executable changes.
@@ -301,7 +301,7 @@ class Saved(TestCase):
         module.write_bytes(b"demo")
         argv = ["calc", "firmware.bin", str(module), "--radio", "home"]
         with patch("sys.argv", argv), patch("sys.stderr"), patch.object(calc.open_import, "read", return_value=self.app), \
-                patch.object(calc, "validate"), patch.object(calc, "_install", side_effect=RuntimeError("failed")), \
+                patch.object(calc, "validate"), patch.object(calc, "_manage", side_effect=RuntimeError("failed")), \
                 self.assertRaises(SystemExit):
             calc.main()
         self.assertEqual(path.read_bytes(), before)
@@ -317,3 +317,31 @@ class Saved(TestCase):
                 viewer.OpenSession(self.app, None, flash=(internal, ext))
             with self.assertRaisesRegex(ValueError, "app storage"):
                 calc.check(self.app, None, external=ext)
+
+    def test_single_allocation_migration(self):
+        path = self.legacy()
+        old = path.read_bytes()
+        _, shelf = fixture(self)
+        def record(start, image):
+            body = b"MINI-NOR-2\0" + old[start + 11:start + 8017] + image[:0x5000]
+            return body + sha256(body).digest()
+        pair = record(0, calc.EMPTY) + record(8049, shelf)
+        path.write_bytes(pair)
+        self.assert_pair(2, 1)
+        with self.opened() as store:
+            self.assertTrue(calc.has_calc(store.flash[1]))
+            store.commit(*store.flash)
+        self.assertEqual(path.read_bytes(), pair)
+        with self.opened(restore=True) as store:
+            self.assertFalse(calc.has_calc(store.flash[1]))
+            store.commit(*store.flash)
+        self.assert_pair(1, 2)
+        large = path.read_bytes()
+        self.assertTrue(large.startswith(b"MINI-NOR-3\0"))
+        for data in (pair[:-1], large[:len(pair)], large[:-1]):
+            path.write_bytes(data)
+            with self.assertRaises(ValueError):
+                with self.opened():
+                    self.fail()
+            with self.opened(restore=True) as store:
+                self.assertEqual(calc.has_calc(store.flash[1]), data.startswith(b"MINI-NOR-3\0"))
