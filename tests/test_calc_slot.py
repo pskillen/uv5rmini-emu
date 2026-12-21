@@ -119,3 +119,67 @@ class RunSlot(TestCase):
         write(chip, calc_slot.START, b"", 0x20)
         with self.assertRaises(ValueError):
             chip.check_close()
+
+    def test_both_orders_and_cache_boundary(self):
+        names = ("ANTENNA", "CALC")
+
+        def boot():
+            return board.boot_harness(self.app, open_mini=True, calc_run=names).int_flash
+
+        def program(chip, plan):
+            for op, a, b in plan:
+                write(chip, a, b"" if op == 0x20 else bytes(b - a), op)
+            chip.check_close()
+
+        for first, second in (names, names[::-1]):
+            chip = boot()
+            program(chip, calc_slot.allocation(first, 0x3e000))
+            restored = boot()
+            restored.restore_cache(chip)
+            base = 0x3f000 if first == "ANTENNA" else 0x40000
+            program(restored, calc_slot.allocation(second, base))
+            self.assertEqual(len(chip.writes) + len(restored.writes), 27)
+            self.assertFalse(restored.denied)
+            write(restored, 0x41000, b"", 0x20)
+            self.assertTrue(restored.denied)
+        with self.assertRaises(ValueError):
+            self.boot().int_flash.restore_cache(chip)
+        for invalid in (("OTHER",), ("CALC", "CALC")):
+            with self.assertRaises(ValueError):
+                board.boot_harness(self.app, open_mini=True, calc_run=invalid)
+
+    def test_direct_panel_reset_after_switch(self):
+        from uv5rmini_emu import calc, viewer
+
+        names = ("CALC", "ANTENNA")
+
+        def boot():
+            return board.boot_harness(self.app, open_mini=True, calc_run=names)
+
+        def program(chip, name, base):
+            for op, a, b in calc_slot.allocation(name, base):
+                write(chip, a, b"" if op == 0x20 else bytes(b - a), op)
+            chip.check_close()
+
+        for first, second in (names, names[::-1]):
+            previous = boot()
+            program(previous.int_flash, first, calc_slot.START)
+            h = boot()
+            chip = h.int_flash
+            chip.restore_cache(previous.int_flash)
+            opening = bytes(chip.data), h.core.peek(calc_slot.XIP, 12288)
+
+            def switch(panel):
+                for _ in range(2):
+                    program(chip, second, 0x40000 if first == "CALC" else 0x3f000)
+                    self.assertNotEqual(h.core.peek(calc_slot.XIP, 12288), opening[1])
+                    panel.set_key("2", True)
+                    panel.reset()
+                    self.assertIs(panel.h, h)
+                    self.assertFalse(h.keypad.pressed or chip.writes)
+                    self.assertEqual((bytes(chip.data), h.core.peek(calc_slot.XIP, 12288)), opening)
+                    chip.check_close()
+
+            with patch.object(viewer, "artwork"), patch.object(viewer.viewer_gtk, "show", switch), \
+                    patch.object(calc, "apps", return_value={first: (calc.RELEASES[0], 0x101000)}):
+                calc._play(h, "Test", first)
