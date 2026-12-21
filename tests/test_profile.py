@@ -1,6 +1,5 @@
 """Synthetic profile tests. No radio images are involved."""
 from hashlib import sha256
-from pathlib import Path
 import sys
 from types import ModuleType
 import unittest
@@ -51,6 +50,51 @@ class Profile(unittest.TestCase):
         self.assertEqual(image[0xF250:0xF254], b"DEMO")
         self.assertNotEqual(layouts.synthetic().digest, layouts.synthetic(True).digest)
         self.assertEqual(board.delay_loops(b"xx" + board.DELAY_LOOP), [board.APP + 2])
+
+    def test_modeled_safety(self):
+        def rf_write(gpio, value):
+            gpio.write(128, 4, 2)
+            for bit in f"{0x30:08b}{value:016b}":
+                gpio.write(128, 4, int(bit))
+                gpio.write(0, 4, 8)
+                gpio.write(0, 4, 8 | (1 << 10))
+            gpio.write(128, 4, 2)
+
+        def program(chip, address):
+            for packet in (bytes([6]), bytes([2]) + address.to_bytes(3, "big") + b"X"):
+                chip.cs(0)
+                for byte in packet:
+                    chip.xfer(byte)
+                chip.cs(1)
+            self.assertEqual(chip.data[address], ord("X"))
+            self.assertEqual(chip.writes[-1], (2, address, address + 1))
+
+        for scenario in ("tx", "external", "internal", "healthy"):
+            with self.subTest(scenario=scenario):
+                app = enc("nop") + enc("idle")
+                layout = layouts.synthetic()
+                h = board.boot_harness(app, int_flash=layout.image)
+                layouts.attach(h, layout, app)
+                session = viewer.MiniRadio(radio.Radio(h, layout=layout, app=app), None)
+                session.set_key("UP", True)
+                rf_write(h.gpio, 0xC1FE if scenario == "tx" else 2)
+                self.assertEqual(h.rf.tx_writes, int(scenario == "tx"))
+                self.assertEqual(len(h.rf.writes), 1)
+                program(h.ext_flash, 0xF000 if scenario == "external" else 0xEFFF)
+                program(h.int_flash, layout.vm[0] - 1 if scenario == "internal" else layout.vm[0])
+                if scenario == "healthy":
+                    self.assertEqual(session.advance(1, 1).steps, 1)
+                    self.assertEqual(h.pc, board.APP + 2)
+                    session.reset()
+                    self.assertEqual(h.pc, board.APP)
+                    session.close()
+                else:
+                    with self.assertRaises(radio.UnsafeAction):
+                        session.advance(1, 1)
+                    self.assertEqual(h.pc, board.APP)
+                    with self.assertRaises(radio.UnsafeAction):
+                        session.reset()
+                self.assertFalse(h.keypad.pressed)
 
     def test_viewer_and_safety(self):
         for violation in ("tx", "external", "internal"):
