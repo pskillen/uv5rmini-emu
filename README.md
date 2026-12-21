@@ -133,6 +133,41 @@ It checks the reader's validation result and the application hash before
 boot. It never connects to a radio, downloads a tool or writes out firmware.
 Stock updates, modified files and other builds are rejected.
 
+## Check a local MM9PDY Mini 1.1.2 import
+
+This command verifies the application in memory, then exits. It does
+not boot the modified firmware, save a patched file or access a radio.
+
+Use an original stock `.ufw` you are authorized to use and the matching
+unchanged [MM9PDY release patch](https://github.com/pskillen/mm9pdy-firmware/tree/4ed09548074734cd2eba4a71f6f28a229b92db14/releases/baofeng-uv5rmini).
+Download the raw JSON file for your base. The [release terms](https://github.com/pskillen/mm9pdy-firmware/blob/4ed09548074734cd2eba4a71f6f28a229b92db14/LICENSE.md)
+apply. For updates, install Node.js and save the [Open UV-5R Mini reader](#import-an-open-update-file)
+as described above.
+
+| Original stock | Patch filename |
+| --- | --- |
+| NRF v0.27 | `uv5rmini-fw-1.1.2-nrf-v0.27-hw1.7.patch.json` |
+| NRFB v0.04 | `uv5rmini-fw-1.1.2-nrfb-v0.04-hw1.7.patch.json` |
+| NRFB v0.05 | `uv5rmini-fw-1.1.2-nrfb-v0.05-hw1.7.patch.json` |
+
+```sh
+python3 -m uv5rmini_emu.mm9pdy stock.ufw --patch uv5rmini-fw-1.1.2-nrf-v0.27-hw1.7.patch.json --open-tools ufw.js
+```
+
+With an existing exact 1.1.2 update, omit the patch and pass the completed
+`.ufw` instead. For the exact raw MM9PDY application, omit both options.
+
+```sh
+python3 -m uv5rmini_emu.mm9pdy completed.ufw --open-tools ufw.js
+python3 -m uv5rmini_emu.mm9pdy app.bin
+```
+
+The importer checks byte counts and SHA-256 at each stage against the
+[three release records](uv5rmini_emu/mm9pdy.py). A stock input without
+a patch reports which patch it needs. The Python API `mm9pdy.read`
+accepts paths and returns the base name and verified application bytes
+for a virtual radio. Nothing is installed or persisted.
+
 ## Experiment with a trusted raw application
 
 For developers with their own PI32v2 Mini code, opt in explicitly. The
