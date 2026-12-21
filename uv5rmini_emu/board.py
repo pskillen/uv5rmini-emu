@@ -295,7 +295,8 @@ class CalcShelf(OpenSettings):
             self._expected.append((2, base, 44))
         if old:
             release, address = old
-            for i in (*range(2, release.sectors), 0):
+            # Open erases the two trailing data sectors, then the header.
+            for i in (release.sectors - 2, release.sectors - 1, 0):
                 self._expected.append((0x20, address + 4096 * i, 0))
 
     def config(self):

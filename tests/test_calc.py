@@ -109,9 +109,16 @@ class Calc(TestCase):
         with self.assertRaisesRegex(ValueError, "no room"):
             chip.prepare(entries, "CALC", calc.RELEASES[1])
         chip.prepare(entries, "ANTENNA", None)
-        write(chip, 0x107000, b"", 0x20)
+        write(chip, 0x108000, b"", 0x20)
         self.assertTrue(chip.denied)
         self.assertFalse(chip.writes)
+
+    def test_antenna_removal(self):
+        chip = board.CalcShelf()
+        chip.prepare({"ANTENNA": (calc.RELEASES[2], 0x105000)}, "ANTENNA", None)
+        for address in (0x106000, 0x107000, 0x105000):
+            write(chip, address, b"", 0x20)
+        self.assertTrue(chip.finished())
 
     def test_no_consent(self):
         h = SimpleNamespace(ext_flash=board.CalcShelf())
