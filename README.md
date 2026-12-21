@@ -15,7 +15,7 @@ them in an ignored directory. No package registry or compiled emulator is needed
 
 ```sh
 git clone https://github.com/pskillen/pi32v2-emu.git ../mini-core
-git -C ../mini-core checkout --detach 81b83ffa27a14ebb3b1a641b34f103b5264709e5
+git -C ../mini-core checkout --detach abe454ff848e833d3ace4bc9659a647c11f6df09
 python3 -I prepare.py ../mini-core
 make check
 make viewer
@@ -449,3 +449,49 @@ access to the GTK bindings. The source preview in dist/ contains only the
 companion and its tests. `make check-dist` rebuilds it, checks the reviewed
 inventory and exercises both the unpacked sources and an isolated package
 installation with the verified generic dependency. See [notices](NOTICE.md).
+
+## Ubuntu 24.04 desktop package
+
+For a tested preview on an Intel or AMD 64-bit Ubuntu 24.04 desktop,
+open a successful [Mini workflow run](https://github.com/pskillen/uv5rmini-emu/actions/workflows/test.yml)
+and download **uv5rmini-emu-ubuntu-24.04-amd64** under Artifacts.
+GitHub requires sign-in for these temporary downloads. Use a trusted
+run from this repository. Unzip into a new folder, then open the
+`.deb` with your system's package installer. To verify and install
+from that folder in a terminal, run
+
+```sh
+sha256sum -c SHA256SUMS
+sudo apt install ./uv5rmini-emu_*_amd64.deb
+```
+
+Open **UV-5R Mini Emulator** from Applications. **Try demo** works
+offline without extra files. Installing missing desktop dependencies
+can require internet access. No compiler or checkout is needed at
+runtime. Install Node.js separately for supported update files.
+Use `uv5rmini-emu --check` for an offline synthetic test.
+
+The package includes both matching source archives, notices and a
+`build.json` record under `/usr/share/doc/uv5rmini-emu/`. Uninstalling
+keeps your saved radios in your own state directory. Keep backups
+before changing versions.
+
+### Build and test the package
+
+From a fresh checkout with Docker, Bash and Python 3.11 or later,
+prepare the pinned generic checkout above and run
+
+```sh
+python3 -I ../mini-core/preview.py
+bash packaging/check.sh ../mini-core/dist/pi32v2-emu.tar.gz dist/ubuntu
+```
+
+Choose a new output directory each time. Provisioning the two Ubuntu
+images needs internet access. The build then runs offline twice and
+compares all files. A disposable compiler-free container installs,
+upgrades, opens the demo and removes the package without network access.
+No host installation is performed. For an archive rebuild, unpack
+`uv5rmini-emu.tar.gz` and run `python3 -I packaging/build.py OUTPUT
+PATH_TO_GENERIC_ARCHIVE MINI_COMMIT EPOCH` inside the builder image.
+Use the full Mini commit and epoch in `build.json`. Byte reproducibility
+assumes the same build tools and system libraries.

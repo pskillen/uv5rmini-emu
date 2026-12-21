@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=UV-5R Mini Emulator
+Comment=Try a virtual radio with local firmware or a built-in demo
+Exec=uv5rmini-emu
+Icon=applications-electronics
+Terminal=false
+Categories=Education;Electronics;

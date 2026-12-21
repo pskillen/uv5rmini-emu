@@ -116,8 +116,13 @@ _BOOT = ("import sys;sys.path.insert(0,sys.argv[1]);"
          "from uv5rmini_emu.launcher import worker;worker()")
 
 
-def invoke(req, progress):
-    command = [sys.executable, "-I", "-c", _BOOT, str(Path(__file__).resolve().parents[1])]
+def invoke(req, progress, *, packaged=False):
+    root = Path(__file__).resolve().parents[1]
+    command = [sys.executable, "-I", "-B"]
+    if packaged:
+        command.extend([str(root / "start.py"), "--worker"])
+    else:
+        command.extend(["-c", _BOOT, str(root)])
     with subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True) as child:
         child.stdin.write(json.dumps(asdict(req)))
         child.stdin.close()

@@ -21,6 +21,12 @@ Makefile
 NOTICE.md
 README.md
 examples/mini.py
+packaging/Dockerfile
+packaging/build.py
+packaging/check.sh
+packaging/smoke.sh
+packaging/start.py
+packaging/uv5rmini-emu.desktop
 prepare.py
 pyproject.toml
 tests/node_reader.py

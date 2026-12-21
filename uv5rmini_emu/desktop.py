@@ -98,7 +98,8 @@ class Picker:
 
 
 class Desktop:
-    def __init__(self, app):
+    def __init__(self, app, *, packaged=False):
+        self.packaged = packaged
         self.window = Gtk.ApplicationWindow(application=app, title="UV-5R Mini emulator")
         self.window.set_default_size(650, 680)
         self.busy = False
@@ -254,7 +255,8 @@ class Desktop:
 
         def run():
             try:
-                message = launcher.invoke(req, lambda text: GLib.idle_add(self.status.set_text, text))
+                message = launcher.invoke(req, lambda text: GLib.idle_add(self.status.set_text, text),
+                                          packaged=self.packaged)
             except (OSError, RuntimeError, ValueError) as exc:
                 message = "Could not finish. " + str(exc)
             GLib.idle_add(self.finish, message)
@@ -270,13 +272,13 @@ class Desktop:
         self.status.set_text(message)
 
 
-def main():
+def main(*, packaged=False):
     GLib.set_application_name("UV-5R Mini emulator")
     application = Gtk.Application(application_id="io.github.pskillen.UV5RMini")
 
     def activate(app):
         if app.get_active_window() is None:
-            app.desktop = Desktop(app)
+            app.desktop = Desktop(app, packaged=packaged)
         app.desktop.window.present()
 
     application.connect("activate", activate)
