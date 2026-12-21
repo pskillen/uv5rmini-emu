@@ -1,0 +1,12 @@
+__pycache__/
+*.py[cod]
+*.so
+.venv/
+dist/
+build/
+*.egg-info/
+tmp/
+*.bin
+*.elf
+*.ufw
+*.pkl
