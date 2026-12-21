@@ -158,9 +158,12 @@ class RawSession(Panel):
             self.stop("modeled TX")
         elif h.int_flash.denied or h.int_flash.writes:
             self.stop("internal NOR write")
-        elif h.ext_flash.denied or h.ext_flash.writes:
+        elif h.ext_flash.denied or self._unexpected_writes(h.ext_flash):
             self.stop("external NOR write")
         return not self.reason
+
+    def _unexpected_writes(self, chip):
+        return bool(chip.writes)
 
     def stop(self, reason):
         self.h.keypad.up()
@@ -195,12 +198,61 @@ class RawSession(Panel):
         self.h.keypad.up()
 
 
-def run_raw(data, check):
-    session = RawSession(data, None if check else artwork())
+class OpenSession(RawSession):
+    quantum = Panel.quantum
+
+    def _boot(self):
+        self.h = board.boot_harness(self.data, open_mini=True)
+        self.name = "Open UV-5R Mini 1.0.22 · " + self.h.variant
+        self.reason = ""
+
+    def _unexpected_writes(self, chip):
+        return any(op != 2 or not chip.permitted(start, end - start)
+                   for op, start, end in chip.writes)
+
+
+def check_open(session):
+    def run_ms(ms):
+        remaining = ms * keypad.MS
+        while remaining:
+            part = min(session.quantum, remaining)
+            result = session.advance(part, part)
+            if session.reason or not result.counts:
+                raise RuntimeError(session.reason or "Open guest made no progress")
+            remaining -= result.counts
+        return session.frame()
+
+    # Compare rendered pixels. An unrelated status refresh must not count as a key response.
+    idle = run_ms(3000)
+    if sha256(idle.pixels).hexdigest() != "4a3c6e174386400e92fbbbbd0ad3e1e758e08473bccda633ced9608c72b97d8e":
+        raise RuntimeError("unexpected Open home screen")
+    for key, expected in (
+        ("MENU", "e8e04cc284af5b9d664accf1dff5f92182a36ab2e9e8ee894a51a535c850f399"),
+        ("DOWN", "d5a5cb41ace472d915c673ce11c83c8ed391703ab9f9c86d94d3d19ad8aeb527"),
+        ("EXIT", "4477454b939028bd7fff2202ae156006fa1ad3964811a8e886c6a0d7c9822052"),
+    ):
+        session.set_key(key, True)
+        run_ms(150)
+        session.set_key(key, False)
+        current = run_ms(300)
+        if sha256(current.pixels).hexdigest() != expected:
+            raise RuntimeError(f"unexpected Open LCD after {key}")
+    session.reset()
+    if run_ms(3000) != idle:
+        raise RuntimeError("Open cold reset did not reproduce the initial LCD")
+    print(session.name, "menu, selection, exit and cold reset passed")
+
+
+def run_raw(data, check, *, open_mini=False):
+    kind = OpenSession if open_mini else RawSession
+    session = kind(data, None)
     try:
         if not check:
+            session.skin = artwork()
             viewer_gtk.show(session)
             return
+        if open_mini:
+            return check_open(session)
         result = session.advance(session.quantum, session.quantum)
         if session.reason:
             raise RuntimeError(session.reason)
@@ -237,12 +289,14 @@ def run(device, check=False):
 def main():
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("app", type=Path, help="trusted local Mini app.bin")
-    parser.add_argument("--experimental", action="store_true", help="run trusted raw code without stock boot support")
-    parser.add_argument("--check", action="store_true", help="headless stock navigation test or one experimental time slice")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--open", action="store_true", help="run a tested Open UV-5R Mini v1.0.22 raw build")
+    mode.add_argument("--experimental", action="store_true", help="run trusted raw code without stock boot support")
+    parser.add_argument("--check", action="store_true", help="headless navigation test or one experimental time slice")
     args = parser.parse_args()
     try:
-        if args.experimental:
-            run_raw(raw(args.app), args.check)
+        if args.experimental or args.open:
+            run_raw(raw(args.app), args.check, open_mini=args.open)
         else:
             run(radio.boot(stock(args.app)), args.check)
     except (OSError, ValueError, RuntimeError, radio.UnsafeAction, radio.RadioFault) as exc:
