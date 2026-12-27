@@ -6,6 +6,7 @@ from hashlib import sha256
 from pi32v2_emu import buses, emu
 from pi32v2_emu.encoding import enc
 from . import shared_model as models
+from .spi_clock import MiniSpi1
 
 RAM, RAM_SIZE = 0x0, 0x30000
 IRAM = 0x2000000                 # instruction-bus view of RAM (inferred alias; the RAM code runs from here)
@@ -404,13 +405,13 @@ def _boot_harness(app, log=None, steps_per_count=1, int_flash=None, ext_flash=No
     h.lcd = models.Lcd()
     h.lcd.dc(0)                  # follows P33 port R, which starts at 0
     h.p33 = h.add_device(P33, 0x100, models.JlP33(log))
-    h.p33.watch(P33_PORTR_OUT, lambda v: h.lcd.dc(v & LCD_DC_BIT))
+    h.p33.watch(P33_PORTR_OUT, lambda v: h.spi1.dc(v & LCD_DC_BIT))
     h.spi0 = h.add_device(SPI0, 0x20, models.JlSpi([h.int_flash]))
-    h.spi1 = h.add_device(SPI1, 0x20, models.JlSpi([h.ext_flash, h.lcd]))
+    h.spi1 = h.add_device(SPI1, 0x20, MiniSpi1(h.ext_flash, h.lcd, bulk=True))
     # Open driver/flash.c uses PA13. Keep the stock and loader wiring on PD3.
     models.select(h.gpio, 13 if calc_run or recovery is not None else CS_INT_FLASH, h.int_flash, "internal")
-    models.select(h.gpio, CS_EXT_FLASH, h.ext_flash, "external")
-    models.select(h.gpio, CS_LCD, h.lcd, "lcd")
+    h.gpio.watch(CS_EXT_FLASH, lambda level: h.spi1.select(h.ext_flash, level), role="external")
+    h.gpio.watch(CS_LCD, lambda level: h.spi1.select(h.lcd, level), role="lcd")
     h.set_fallback(models.Plain(log))
     if log is not None:
         h.trace_mmio()
