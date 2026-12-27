@@ -45,6 +45,7 @@ tests/test_profile.py
 tests/test_raw.py
 tests/test_recovery.py
 tests/test_saved.py
+tests/test_spi_clock.py
 tests/test_viewer.py
 uv5rmini_emu/__init__.py
 uv5rmini_emu/board.py
@@ -68,6 +69,7 @@ uv5rmini_emu/recovery.py
 uv5rmini_emu/rf.py
 uv5rmini_emu/saved.py
 uv5rmini_emu/shared_model.py
+uv5rmini_emu/spi_clock.py
 uv5rmini_emu/viewer.py
 uv5rmini_emu/viewer_mini.py
 preview.py

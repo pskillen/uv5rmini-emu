@@ -1,6 +1,7 @@
 """In-memory Mini board wiring and scripted inputs."""
 from collections import deque
 from . import MODEL_DIGEST
+from .spi_clock import MiniSpi1
 
 from pi32v2_emu.ac695n import AC695N
 from pi32v2_emu.buses import JlGpio, JlSpi, Lcd, SpiNor, _policy_id
@@ -182,12 +183,12 @@ class Mini(AC695N):
         self.ext_flash = SpiNor(bytearray(b"\xff") * (2 << 20), 0xFA0002)
         self.lcd = Lcd()
         self.lcd.dc(0)
-        self.p33.watch(PORT_R, lambda v: self.lcd.dc(v & 2))
+        self.p33.watch(PORT_R, lambda v: self.spi1.dc(v & 2))
         self.spi0 = self.add_device(SPI0, 32, JlSpi([self.int_flash]))
-        self.spi1 = self.add_device(SPI1, 32, JlSpi([self.ext_flash, self.lcd]))
+        self.spi1 = self.add_device(SPI1, 32, MiniSpi1(self.ext_flash, self.lcd))
         self.gpio.watch(CS_INT, self.int_flash.cs, role="int_flash.cs")
-        self.gpio.watch(CS_EXT, self.ext_flash.cs, role="ext_flash.cs")
-        self.gpio.watch(CS_LCD, self.lcd.cs, role="lcd.cs")
+        self.gpio.watch(CS_EXT, lambda level: self.spi1.select(self.ext_flash, level), role="ext_flash.cs")
+        self.gpio.watch(CS_LCD, lambda level: self.spi1.select(self.lcd, level), role="lcd.cs")
         if history:
             for pin in range(64):
                 self.gpio.watch(pin, lambda v, p=pin: self.events.append((self.now, p, v)))

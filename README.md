@@ -425,6 +425,59 @@ paused or stopped. A fault shows the stop location, even with a blank LCD.
 Code that needs a loader, writable flash or unmodeled peripherals may fail
 or wait indefinitely. No additional firmware versions are verified here.
 
+## Check SPI1 transfer timing in Python
+
+SPI1 normally finishes each byte or DMA request immediately. For a timing
+test, pause a trusted guest on a `Mini`, a `board.boot_harness` machine or
+a recovery board's `b.h`. Enable timing once, for example at the start of
+the display routine. The existing registers and byte count carry over.
+
+```python
+from uv5rmini_emu.spi_clock import enable_spi1
+
+spi = enable_spi1(h, ticks_hz=48_000_000, source_hz=48_000_000)
+result = h.run_batches(2_000_000)
+print(result.reason, spi.completed, spi.timed_bytes, spi.wire_ticks, spi.error)
+```
+
+Both clocks are explicit assumptions. The first converts guest counts to
+time. The second feeds the SPI divider. Each transfer takes
+`ceil(8 × bytes × (BAUD + 1) × ticks_hz / source_hz)` guest counts.
+With those clocks and BAUD set to 3, the model shifts 12 million bits per
+second. Eleven command and parameter bytes plus 32,768 pixel bytes occupy
+1,048,928 counts, about 21.85 ms. Drawing, gaps between transfers and
+other bus traffic can add time. The model does not measure CPU speed,
+panel refresh, tearing, DMA contention or actual hardware clock rates.
+
+A BUF write or a nonzero CNT write clears CON bit 15 and starts a transfer.
+The scheduler delivers the entire transfer at its deadline and sets bit
+15 then. Write bit 14 to clear it. Zero count completes immediately.
+The existing 1 MiB DMA limit applies. Use `run` or `run_batches` so device
+events run. If a batch ends exactly at a deadline, the next scheduler
+iteration or SPI1 register access services the event.
+
+Poll for completion with a timeout before changing either chip select,
+changing LCD D/C while selected, rewriting transfer registers or reusing
+the DMA buffer. The model checks the DMA mapping and contents at both
+ends of the transfer. A temporary change undone between checks can escape
+detection. Selecting both slaves at submission or breaking these checks
+sets a persistent `spi.error` string. The offending transfer is discarded,
+DONE stays clear and further SPI1 writes are ignored. Completed transfers
+and existing flash policies still apply. SPI0 stays synchronous.
+
+To test a timeout, pass `stall_at=12` to hold the twelfth transfer since
+enable indefinitely. A stall leaves `spi.busy` true, `spi.deadline` unset and
+`spi.error` empty. In normal operation the deadline is an absolute guest
+count. `started` and `completed` count requests since enable. `timed_bytes`,
+`dma_bytes` and `wire_ticks` count all completed bytes, the DMA subset and
+total completed wire time since enable. `bytes` includes earlier traffic.
+Snapshots on supported boards preserve pending transfers and require
+matching clock settings. Recovery reset drops pending work and timing.
+Enable again on the fresh `b.h` if required.
+
+The [synthetic guest tests](tests/test_spi_clock.py) show both a working
+LCD transfer and what happens when the guest releases chip select early.
+
 ## Test Open layout 4 patch recovery in Python
 
 The [recovery board](uv5rmini_emu/recovery.py) runs trusted test programs
