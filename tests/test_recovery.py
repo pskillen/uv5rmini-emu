@@ -122,6 +122,23 @@ class Recovery(TestCase):
         b.reset()
         self.assertEqual(b.h.peek(board.FLASH + 0x6000, 1), b"A")
 
+    def test_partial_xip_after_reset_failure_is_unrunnable(self):
+        fail = False
+
+        def decode(address, block):
+            return b"" if fail and address == 0x5000 else block
+
+        self.internal[0x4100:0x4102] = enc("nop")
+        b = self.boot(decode=decode)
+        fail = True
+        with self.assertRaisesRegex(ValueError, "decoder"):
+            b.reset()
+        self.assertEqual(b.h.run(1), (0, "stopped"))
+        self.assertEqual(b.reason, "XIP refresh failed")
+        fail = False
+        b.reset()
+        self.assertEqual(b.h.run(1), (1, "steps"))
+
     def test_guest_cut_and_denial(self):
         for at, reason in ((0xA000, "power cut"), (0x4100, "denied")):
             image = spi(b"\x06") + spi(b"\x02" + at.to_bytes(3, "big") + b"A") + store(0, 1)
@@ -140,6 +157,72 @@ class Recovery(TestCase):
             self.assertEqual((b.trace[-1].boot, b.trace[-1].cut), (1, at == 0xA000))
             command(b.h.int_flash, 6)
             self.assertEqual(b.trace[-1].boot, 2)
+
+    def test_terminal_stops(self):
+        program = spi(b"\x06") + spi(b"\x02\x00\xa0\x00X")
+        erase = spi(b"\x06") + spi(b"\x20\x00\x40\x00")
+        tx = store(board.GPIO + 128, 0)
+        for bit in f"{0x30:08b}{0xC3FA:016b}":
+            tx += store(board.GPIO + 128, int(bit)) + store(board.GPIO, 0x2008) + store(board.GPIO, 0x2408)
+
+        def bad_page(address, data):
+            return data if len(data) == 4096 else b""
+
+        for name, code, decode in (("power cut", program, identity), ("denied", erase, identity),
+                                   ("modeled TX", tx, identity), ("XIP refresh", program, bad_page)):
+            with self.subTest(reason=name):
+                image = code + store(0, 1)
+                self.internal[0x4100:0x4100 + len(image)] = image
+                b = self.boot(decode=decode)
+                b.cut_after = lambda e: True
+                h = b.h
+                self.assertEqual(h.run(1000)[1], "fault")
+                self.assertIn(name, b.reason)
+                self.assertEqual(h.peek(0, 4), bytes(4))
+                state = (h.pc, h.now, h.core.mmio_error, b.reason, list(b.trace))
+                self.assertEqual(h.run(100), (0, "stopped"))
+                self.assertEqual(h.run_until(h.pc, 100), (0, "stopped"))
+                self.assertEqual(h.step(100), 0)
+                batch = h.run_batches(100, trace=True)
+                self.assertEqual((batch.steps, batch.reason, batch.trace), (0, "stop", []))
+                for run in (h.core.step, lambda: h.core.run(100), lambda: h.core.run_raw_trace(100)):
+                    with self.assertRaisesRegex(RuntimeError, name):
+                        run()
+                self.assertEqual((h.pc, h.now, h.core.mmio_error, b.reason, b.trace), state)
+                self.assertEqual(h.peek(0, 4), bytes(4))
+                b.reset()
+                self.assertEqual(b.h.run(1), (1, "steps"))
+
+    def test_retired_boot_cannot_execute(self):
+        image = store(0, 1) + spi(b"\x06")
+        self.internal[0x4100:0x4100 + len(image)] = image
+        b = self.boot("NRFB")
+        h = b.h
+        b.reset()
+        for run in (lambda: h.run(50), lambda: h.run_until(h.pc, 1), h.step,
+                    lambda: h.run_batches(50), h.core.step, lambda: h.core.run(50),
+                    lambda: h.core.run_raw_trace(50)):
+            with self.assertRaisesRegex(RuntimeError, "discarded"):
+                run()
+        self.assertFalse(h.now or b.trace or b.reason or h.read32(0))
+        self.assertEqual(b.h.run(3), (3, "steps"))
+        self.assertEqual(b.h.read32(0), 1)
+
+    def test_rejected_page_spans(self):
+        for at, count, spans in (
+            (0x55fff, 2, ((0x55fff, 0x56000), (0x55f00, 0x55f01))),
+            (0xA0ff, 2, ((0xA0ff, 0xA100), (0xA000, 0xA001))),
+            (0xA000, 257, ((0xA000, 0xA100),)),
+            (0xA001, 512, ((0xA001, 0xA100), (0xA000, 0xA001))),
+        ):
+            with self.subTest(at=at, count=count):
+                b = self.boot()
+                with self.assertRaisesRegex(RuntimeError, "denied"):
+                    write(b.h.int_flash, at, bytes(count))
+                e = b.trace[-1]
+                self.assertEqual((e.requested, e.size, e.allowed), (at, count, False))
+                self.assertEqual(e.spans, spans)
+                self.assertEqual(b.internal, self.internal)
 
     def test_allowed_edges_and_complete_trace(self):
         b = self.boot()

@@ -1,7 +1,7 @@
 """Opt-in Open layout 4 system patch board. All storage lives in memory."""
 from dataclasses import dataclass, replace
 
-from pi32v2_emu import buses
+from pi32v2_emu import Core, RunResult, buses
 from . import board, mini
 
 
@@ -32,6 +32,23 @@ class Operation:
     complete: bool
     cut: bool = False
 
+    @property
+    def spans(self):
+        """Unique physical bytes addressed, in first-touch order, ends exclusive."""
+        if self.address is None or not self.size:
+            return ()
+        capacity = board.INT_FLASH_SIZE if self.chip == "internal" else board.EXT_FLASH_SIZE
+        start = self.address % capacity
+        # Page programs wrap within a page. Reads wrap at the end of the
+        # chip. Preserve the unwrapped request in address and size for policy.
+        window = PAGE if self.op == 2 else capacity
+        base = start - start % window
+        count = min(self.size, window)
+        first = min(count, base + window - start)
+        if first == count:
+            return ((start, start + count),)
+        return ((start, start + first), (base, base + count - first))
+
 
 def _copy(data, size):
     if not isinstance(data, (bytes, bytearray)) or len(data) != size:
@@ -41,6 +58,68 @@ def _copy(data, size):
 
 def _blank(data):
     return data[MARKER:STAGE[1]] == board.erased(STAGE[1] - MARKER)
+
+
+class _RecoveryCore(Core):
+    """Direct CPU calls must not resume a terminated boot either."""
+
+    def __init__(self, harness):
+        super().__init__()
+        self.harness = harness
+        self.set_mmio(harness._access)
+
+    def _check_boot(self):
+        if reason := self.harness.stop_reason():
+            raise RuntimeError(reason)
+
+    def run(self, n, trace=False):
+        self._check_boot()
+        return super().run(n, trace)
+
+    def run_raw_trace(self, n):
+        self._check_boot()
+        return super().run_raw_trace(n)
+
+    def _machine_step(self, sleeping, rows):
+        self._check_boot()
+        return super()._machine_step(sleeping, rows)
+
+
+class _RecoveryHarness(board.models.Harness):
+    """Reject a retired machine. Preserve the first MMIO fault until reset."""
+
+    def __init__(self, owner):
+        super().__init__()
+        self.owner = owner
+        # Machine creates a bare Core. Install the guarded one before mapping
+        # memory or attaching devices, leaving every other profile untouched.
+        self.core.set_mmio(None)
+        self.core = _RecoveryCore(self)
+        self.int_flash = _Nor(owner, "internal", owner.internal, board.INT_JEDEC)
+        self.ext_flash = _Nor(owner, "external", owner.external, board.EXT_JEDEC)
+
+    def stop_reason(self):
+        if self is not self.owner.h:
+            raise RuntimeError("discarded recovery harness")
+        return self.owner.reason
+
+    def run(self, max_steps, until=None):
+        if self.stop_reason():
+            return 0, "stopped"
+        return super().run(max_steps, until)
+
+    def run_until(self, addr, max_steps):
+        if self.stop_reason():
+            return 0, "stopped"
+        return super().run_until(addr, max_steps)
+
+    def run_batches(self, budget, *, until=None, trace=False):
+        if self.stop_reason():
+            return RunResult("stop", 0, self.now, self.pc, [] if trace else None)
+        return super().run_batches(budget, until=until, trace=trace)
+
+    def step(self, n=1):
+        return 0 if self.stop_reason() else super().step(n)
 
 
 class RecoveryBoard:
@@ -63,8 +142,12 @@ class RecoveryBoard:
         self.boot = 0
         self.reset()
 
+    @property
+    def reason(self):
+        return self._reason
+
     def _stop(self, reason):
-        self.reason = self.reason or reason
+        self._reason = self.reason or reason
         raise RuntimeError(self.reason)
 
     def _publish(self, start, end):
@@ -72,10 +155,14 @@ class RecoveryBoard:
         # Rebuild from the physical result (NOR bitwise AND), never the packet.
         start &= -PAGE
         end = (end + PAGE - 1) & -PAGE
-        data = self._decode(start, bytes(self.internal[start:end]))
-        if type(data) is not bytes or len(data) != end - start:
-            raise ValueError("storage decoder must return equal-length bytes")
-        self.h.core.poke(board.FLASH + start - OFFSET, data)
+        try:
+            data = self._decode(start, bytes(self.internal[start:end]))
+            if type(data) is not bytes or len(data) != end - start:
+                raise ValueError("storage decoder must return equal-length bytes")
+            self.h.core.poke(board.FLASH + start - OFFSET, data)
+        except Exception:
+            self._reason = self.reason or "XIP refresh failed"
+            raise
 
     def reset(self):
         """Drop volatile state (including cut hook) and enter the core at APP."""
@@ -86,12 +173,10 @@ class RecoveryBoard:
                 if chip.selected and chip.cmd:
                     chip.record(complete=False)
         self.boot += 1
-        self.reason = ""
+        self._reason = ""
         self.cut_after = None
-        internal = _Nor(self, "internal", self.internal, board.INT_JEDEC)
-        external = _Nor(self, "external", self.external, board.EXT_JEDEC)
-        h = self.h = board._boot_harness(b"", raw=True, uart1_rx=True, native=self._native,
-                                         recovery=(internal, external))
+        h = self.h = _RecoveryHarness(self)
+        board._boot_harness(b"", raw=True, uart1_rx=True, native=self._native, recovery=h)
         h.variant = self.variant
         h.profile = "open-recovery-4-" + self.variant
         for address in range(OFFSET, len(self.internal), SECTOR):
@@ -102,7 +187,7 @@ class RecoveryBoard:
             h.gpio.write(port, 4, h.gpio.read(port, 4) | (1 << (pin & 15)))
 
         def check_tx(level):
-            if h.rf.tx_writes:
+            if h.rf.tx_writes and h is self.h:
                 self._stop("modeled TX")
 
         h.gpio.watch(mini.PIN_CLK, check_tx, role="recovery-tx")
@@ -192,11 +277,7 @@ class _Nor(buses.SpiNor):
         super()._end()
         if event.op in (2, 0x20):
             if self.name == "internal":
-                try:
-                    self.owner._publish(event.address, event.address + event.size)
-                except Exception:
-                    self.owner.reason = "XIP refresh failed"
-                    raise
+                self.owner._publish(event.address, event.address + event.size)
             if self.owner.cut_after is not None and self.owner.cut_after(event):
                 self.owner.trace[-1] = replace(event, cut=True)
                 self.owner._stop("power cut")

@@ -354,7 +354,7 @@ def _boot_harness(app, log=None, steps_per_count=1, int_flash=None, ext_flash=No
         if not variant:
             raise ValueError("expected a tested Open UV-5R Mini v1.0.22 raw build")
         raw = True
-    h = models.Harness()
+    h = models.Harness() if recovery is None else recovery
     h.native = frozenset() if log is not None else native_features(native)
     h.map_ram(RAM, RAM_SIZE, alias=(IRAM,))
     h.map_rom(FLASH, bytes(FLASH_SIZE))
@@ -390,15 +390,13 @@ def _boot_harness(app, log=None, steps_per_count=1, int_flash=None, ext_flash=No
     h.gpio.inputs.update(IDLE_INPUTS)
     h.rf = models.RfChip(h.gpio)
     h.keypad = models.Keypad(h.gpio)
-    nor = ReadOnlyNor if raw else models.SpiNor
-    if recovery is not None:
-        h.int_flash, h.ext_flash = recovery
-    elif calc_run:
-        from .calc_slot import Slot
-        h.int_flash = Slot(app, h.core, ("CALC",) if calc_run is True else calc_run)
-    else:
-        h.int_flash = nor(bytearray(int_flash) if int_flash is not None else erased(INT_FLASH_SIZE), INT_JEDEC)
     if recovery is None:
+        nor = ReadOnlyNor if raw else models.SpiNor
+        if calc_run:
+            from .calc_slot import Slot
+            h.int_flash = Slot(app, h.core, ("CALC",) if calc_run is True else calc_run)
+        else:
+            h.int_flash = nor(bytearray(int_flash) if int_flash is not None else erased(INT_FLASH_SIZE), INT_JEDEC)
         if open_mini:
             h.ext_flash = CalcShelf() if calc_install else OpenSettings()
         else:

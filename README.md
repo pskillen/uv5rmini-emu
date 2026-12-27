@@ -472,14 +472,26 @@ Writes require write enable and either a single-page program or an aligned
 The marker sector and stage must start entirely erased or have the exact
 16-byte Open marker followed by an erased marker-sector tail. A guest can
 claim blank space by writing that marker. Stage writes require ownership.
-Unknown commands, forbidden changes and modeled RF transmission stop the
-guest with a fault. Inspect `b.reason` and the ordered `b.trace` events
-for each boot, including write enables and rejected attempts. Each event
-records the chip, opcode, requested address, physical footprint, permission,
-completion and any injected power cut. A reset discards an unfinished SPI
-packet. Cuts occur after a whole erase or program. The model omits torn
-writes, physical timings and cache delays. These tests establish no
-hardware recovery guarantee.
+
+Unknown commands, forbidden changes, modeled RF transmission, failed XIP
+refresh and injected cuts end the boot. A guest MMIO fault remains visible
+in `b.h.core.mmio_error` and `b.reason` gives the stop reason. Further
+`run`, `run_until`, `step` and `run_batches` calls execute zero instructions.
+Direct CPU execution raises `RuntimeError`. Only a fresh `b.reset()` permits
+execution again. Running a discarded harness also raises `RuntimeError`.
+
+Inspect `b.trace` for the ordered commands across boots, including write
+enables and rejected attempts. Each event records the chip, opcode, raw
+requested address, permission, completion and injected cuts. For erases,
+`address` and `size` describe the aligned block. For programs they preserve
+the start and payload length. Use `event.spans` for the physical ranges
+addressed, in first-touch order with exclusive ends and no duplicate bytes.
+For example, a rejected two-byte program at 0x55FFF would target 0x55FFF
+and 0x55F00 on the same page. Neither byte changes.
+
+A reset discards an unfinished SPI packet. Cuts occur after a whole erase
+or program. The model omits torn writes, physical timings and cache delays.
+These tests establish no hardware recovery guarantee.
 
 ## Develop and install
 
