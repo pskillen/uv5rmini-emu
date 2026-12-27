@@ -425,6 +425,74 @@ paused or stopped. A fault shows the stop location, even with a blank LCD.
 Code that needs a loader, writable flash or unmodeled peripherals may fail
 or wait indefinitely. No additional firmware versions are verified here.
 
+## Test Open layout 4 patch recovery in Python
+
+The [recovery board](uv5rmini_emu/recovery.py) runs trusted test programs
+in memory. It has no viewer, file importer, serial port or saved radio.
+The [synthetic tests](tests/test_recovery.py) include a guest that programs
+flash over SPI0. To stop after erasing the first system sector in your own
+fixture, use a predicate on the physical address.
+
+```python
+from uv5rmini_emu.recovery import RecoveryBoard
+
+b = RecoveryBoard("NRF", internal, external, decode=decode)
+b.cut_after = lambda e: e.chip == "internal" and e.op == 0x20 and e.address == 0xA000
+steps, why = b.h.run(1_000_000)
+if b.reason == "power cut":
+    b.reset()
+```
+
+Supply 1 MiB internal and 2 MiB external physical images as bytes or
+bytearrays. The board copies them. Use `NRF` or `NRFB` to label a matching
+fixture. The guest checks its own system header. Supply a pure
+`decode(physical_address, stored_bytes)` returning equal-length bytes.
+It must give consistent results on aligned 4 KiB sectors and 256-byte
+pages. Physical 0x4000 appears at 0x01E00000. The board republishes
+changed pages and sectors to that window as soon as chip select rises.
+
+Every boot starts at 0x01E00100 with PA13 high for internal flash.
+The loader profile keeps PD3. Drive keys via `b.h.keypad` and read
+`b.h.lcd.frame`. Queue timed input with `b.h.uarts[1].receive(data, baud)`
+and install an `on_send(data, baud)` callback on that UART to collect
+output. Call `b.reset()` explicitly for a cold boot. It keeps
+`b.internal`, `b.external` and `b.trace`. Reacquire the harness from
+`b.h` and reattach callbacks, including any cut predicate.
+
+Writes require write enable and either a single-page program or an aligned
+4 KiB erase. The permitted physical ranges have exclusive ends.
+
+| Chip | Use | Range |
+| --- | --- | --- |
+| Internal | System | 0xA000–0x56000 |
+| Internal | Journal and spare | 0x6D000–0x6F000 |
+| External | Ownership marker | 0xC9000–0xCA000 |
+| External | Patch stage | 0xCA000–0x100000 |
+
+The marker sector and stage must start entirely erased or have the exact
+16-byte Open marker followed by an erased marker-sector tail. A guest can
+claim blank space by writing that marker. Stage writes require ownership.
+
+Unknown commands, forbidden changes, modeled RF transmission, failed XIP
+refresh and injected cuts end the boot. A guest MMIO fault remains visible
+in `b.h.core.mmio_error` and `b.reason` gives the stop reason. Further
+`run`, `run_until`, `step` and `run_batches` calls execute zero instructions.
+Direct CPU execution raises `RuntimeError`. Only a fresh `b.reset()` permits
+execution again. Running a discarded harness also raises `RuntimeError`.
+
+Inspect `b.trace` for the ordered commands across boots, including write
+enables and rejected attempts. Each event records the chip, opcode, raw
+requested address, permission, completion and injected cuts. For erases,
+`address` and `size` describe the aligned block. For programs they preserve
+the start and payload length. Use `event.spans` for the physical ranges
+addressed, in first-touch order with exclusive ends and no duplicate bytes.
+For example, a rejected two-byte program at 0x55FFF would target 0x55FFF
+and 0x55F00 on the same page. Neither byte changes.
+
+A reset discards an unfinished SPI packet. Cuts occur after a whole erase
+or program. The model omits torn writes, physical timings and cache delays.
+These tests establish no hardware recovery guarantee.
+
 ## Develop and install
 
 The former `pi32v2_emu.Mini` import is now `from uv5rmini_emu import Mini`.

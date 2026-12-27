@@ -338,6 +338,12 @@ def boot_harness(app, log=None, steps_per_count=1, int_flash=None, ext_flash=Non
     only. With raw=True start at APP with reset registers and no loader, ROM hooks or loop shortcuts.
     open_mini verifies an exact Open build and adds its timers and temporary settings to that direct entry.
     calc_install and calc_run select separate temporary boards for shelf installation and cache loading."""
+    return _boot_harness(app, log, steps_per_count, int_flash, ext_flash, uart1_rx, native,
+                         raw=raw, open_mini=open_mini, calc_install=calc_install, calc_run=calc_run)
+
+
+def _boot_harness(app, log=None, steps_per_count=1, int_flash=None, ext_flash=None, uart1_rx=False, native=None, *,
+                  raw=False, open_mini=False, calc_install=False, calc_run=False, recovery=None):
     if calc_run and (not open_mini or calc_install or int_flash is not None or ext_flash is not None):
         raise ValueError("CALC launch requires a fresh Open board")
     if calc_install and not (open_mini and uart1_rx):
@@ -348,7 +354,7 @@ def boot_harness(app, log=None, steps_per_count=1, int_flash=None, ext_flash=Non
         if not variant:
             raise ValueError("expected a tested Open UV-5R Mini v1.0.22 raw build")
         raw = True
-    h = models.Harness()
+    h = models.Harness() if recovery is None else recovery
     h.native = frozenset() if log is not None else native_features(native)
     h.map_ram(RAM, RAM_SIZE, alias=(IRAM,))
     h.map_rom(FLASH, bytes(FLASH_SIZE))
@@ -366,6 +372,7 @@ def boot_harness(app, log=None, steps_per_count=1, int_flash=None, ext_flash=Non
     if open_mini:
         h.variant = variant
         h.profile = "open-1.0.22-" + variant
+    if open_mini or recovery is not None:
         # Free-running clock and rest wakeup (driver/system.c).
         h.timer2 = h.add_device(TIMER0 + 0x200, 0x10, models.JlTimer(steps_per_count))
         h.timer3 = h.add_device(TIMER0 + 0x300, 0x10, models.JlTimer(steps_per_count, irq=7))
@@ -383,16 +390,17 @@ def boot_harness(app, log=None, steps_per_count=1, int_flash=None, ext_flash=Non
     h.gpio.inputs.update(IDLE_INPUTS)
     h.rf = models.RfChip(h.gpio)
     h.keypad = models.Keypad(h.gpio)
-    nor = ReadOnlyNor if raw else models.SpiNor
-    if calc_run:
-        from .calc_slot import Slot
-        h.int_flash = Slot(app, h.core, ("CALC",) if calc_run is True else calc_run)
-    else:
-        h.int_flash = nor(bytearray(int_flash) if int_flash is not None else erased(INT_FLASH_SIZE), INT_JEDEC)
-    if open_mini:
-        h.ext_flash = CalcShelf() if calc_install else OpenSettings()
-    else:
-        h.ext_flash = nor(bytearray(ext_flash) if ext_flash is not None else erased(EXT_FLASH_SIZE), EXT_JEDEC)
+    if recovery is None:
+        nor = ReadOnlyNor if raw else models.SpiNor
+        if calc_run:
+            from .calc_slot import Slot
+            h.int_flash = Slot(app, h.core, ("CALC",) if calc_run is True else calc_run)
+        else:
+            h.int_flash = nor(bytearray(int_flash) if int_flash is not None else erased(INT_FLASH_SIZE), INT_JEDEC)
+        if open_mini:
+            h.ext_flash = CalcShelf() if calc_install else OpenSettings()
+        else:
+            h.ext_flash = nor(bytearray(ext_flash) if ext_flash is not None else erased(EXT_FLASH_SIZE), EXT_JEDEC)
     h.lcd = models.Lcd()
     h.lcd.dc(0)                  # follows P33 port R, which starts at 0
     h.p33 = h.add_device(P33, 0x100, models.JlP33(log))
@@ -400,7 +408,7 @@ def boot_harness(app, log=None, steps_per_count=1, int_flash=None, ext_flash=Non
     h.spi0 = h.add_device(SPI0, 0x20, models.JlSpi([h.int_flash]))
     h.spi1 = h.add_device(SPI1, 0x20, models.JlSpi([h.ext_flash, h.lcd]))
     # Open driver/flash.c uses PA13. Keep the stock and loader wiring on PD3.
-    models.select(h.gpio, 13 if calc_run else CS_INT_FLASH, h.int_flash, "internal")
+    models.select(h.gpio, 13 if calc_run or recovery is not None else CS_INT_FLASH, h.int_flash, "internal")
     models.select(h.gpio, CS_EXT_FLASH, h.ext_flash, "external")
     models.select(h.gpio, CS_LCD, h.lcd, "lcd")
     h.set_fallback(models.Plain(log))

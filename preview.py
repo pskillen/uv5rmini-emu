@@ -43,6 +43,7 @@ tests/test_mod_viewer.py
 tests/test_open.py
 tests/test_profile.py
 tests/test_raw.py
+tests/test_recovery.py
 tests/test_saved.py
 tests/test_viewer.py
 uv5rmini_emu/__init__.py
@@ -63,6 +64,7 @@ uv5rmini_emu/mini.py
 uv5rmini_emu/mm9pdy.py
 uv5rmini_emu/open_import.py
 uv5rmini_emu/radio.py
+uv5rmini_emu/recovery.py
 uv5rmini_emu/rf.py
 uv5rmini_emu/saved.py
 uv5rmini_emu/shared_model.py
